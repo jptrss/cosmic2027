@@ -14,12 +14,12 @@ import {
 import { SUBJECT_IDS, setServerOffset, serverNow } from './rotation-engine.js';
 
 const firebaseConfig = {
-  apiKey: "AIzaSyBS1ov6wCHZASCNbC0Mhextuorkew3NjyE",
-  authDomain: "learnsinau.firebaseapp.com",
-  projectId: "learnsinau",
-  storageBucket: "learnsinau.firebasestorage.app",
-  messagingSenderId: "683638642858",
-  appId: "1:683638642858:web:ccc961648232d95c1c18d3",
+  apiKey: "AIzaSyD-nf8xOOAQad6v-PO5ENlIaP7RsFeyH6k",
+  authDomain: "cosmic2027-90c71.firebaseapp.com",
+  projectId: "cosmic2027-90c71",
+  storageBucket: "cosmic2027-90c71.firebasestorage.app",
+  messagingSenderId: "243178687133",
+  appId: "1:243178687133:web:e32e3ae7f9fc29eddfa274",
 };
 
 export const CONFIGURED = !String(firebaseConfig.apiKey).startsWith('YOUR_');
