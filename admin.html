@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>COSMIC — Mission Control</title>
+  <meta name="theme-color" content="#0B1020">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="js/tw-config.js"></script>
+  <link rel="stylesheet" href="css/cosmic.css">
+  <style>
+    .tab-btn[aria-selected="true"] { background: #FFB84D; color: #0B1020; }
+    .slot.drag, [data-bulk].drag { border-color: #3DDBC0 !important; background: rgba(61,219,192,.12) !important; }
+    @keyframes shake { 20%,60% { transform: translateX(-8px); } 40%,80% { transform: translateX(8px); } }
+    .shake { animation: shake .4s; }
+  </style>
+</head>
+<body class="cosmic-bg stars min-h-screen">
+
+  <!-- PIN lock -->
+  <div id="pinModal" class="fixed inset-0 z-[100] cosmic-bg stars flex items-center justify-center p-6">
+    <form id="pinForm" class="relative z-10 glass p-8 w-full max-w-sm text-center">
+      <div class="text-xs tracking-[.3em] text-star font-bold">COSMIC</div>
+      <h1 class="mt-2 text-3xl font-extrabold">Mission Control</h1>
+      <p id="pinStatus" class="mt-2 text-sm text-ink-200">Menghubungkan ke Firestore…</p>
+      <input id="pinInput" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN" disabled
+             class="field mt-6 text-center text-3xl tracking-[.5em] mono">
+      <button id="pinBtn" class="btn btn-star w-full mt-4" disabled>Masuk</button>
+      <a href="/" class="block mt-4 text-sm text-ink-300 hover:text-white">← Kembali ke portal</a>
+    </form>
+  </div>
+
+  <div id="app" class="hidden relative z-10">
+    <header class="sticky top-0 z-30 bg-ink-900/85 backdrop-blur border-b border-white/10">
+      <div class="max-w-[1500px] mx-auto px-4 py-3 flex flex-wrap items-center gap-3">
+        <a href="/" class="font-extrabold text-xl tracking-tight"><span class="text-star">COSMIC</span> <span class="text-ink-200 font-semibold">Mission Control</span></a>
+        <nav class="flex gap-1 ml-2" role="tablist">
+          <button class="tab-btn btn btn-ghost !py-1.5 !px-4 text-sm" data-tab="control" aria-selected="true">Kontrol</button>
+          <button class="tab-btn btn btn-ghost !py-1.5 !px-4 text-sm" data-tab="soal" aria-selected="false">Bank Soal</button>
+          <button class="tab-btn btn btn-ghost !py-1.5 !px-4 text-sm" data-tab="config" aria-selected="false">Pengaturan</button>
+        </nav>
+        <div class="ml-auto flex items-center gap-3 text-sm">
+          <span id="onlineCount" class="px-3 py-1 rounded-full bg-white/10 font-semibold">0/12 online</span>
+          <span id="clockOff" class="hidden sm:inline text-ink-300 mono text-xs"></span>
+          <button id="lockBtn" class="btn btn-ghost !py-1.5 !px-3 text-sm">🔒 Kunci</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="max-w-[1500px] mx-auto px-4 py-5">
+
+      <!-- ============================ CONTROL ============================ -->
+      <section id="tab-control" class="grid gap-5 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+        <div class="space-y-5">
+          <div class="glass p-5">
+            <div class="flex items-center justify-between gap-3">
+              <div id="stSection" class="text-xs tracking-[.2em] font-bold text-star"></div>
+              <span id="stPill" class="px-3 py-1 rounded-full text-xs font-extrabold tracking-widest bg-white/10">BELUM MULAI</span>
+            </div>
+            <h2 id="stTitle" class="mt-2 text-2xl sm:text-3xl font-extrabold leading-tight">Belum dimulai</h2>
+            <div id="bigTimer" class="mono font-bold text-[clamp(4.5rem,9vw,7.5rem)] leading-none mt-3">--:--</div>
+            <div class="mt-3 h-2 rounded-full bg-white/10 overflow-hidden"><div id="bar" class="h-full origin-left bg-aqua" style="transform:scaleX(0)"></div></div>
+            <div id="stNext" class="mt-3 text-sm text-ink-200"></div>
+            <div id="strip" class="mt-4 flex gap-[2px] h-7"></div>
+            <div class="mt-1 flex justify-between text-[10px] text-ink-300 font-semibold"><span>INTRO</span><span>RONDE 1 · 12 ROTASI</span><span>RONDE 2</span><span>PENUTUP</span></div>
+          </div>
+
+          <div class="glass p-5 space-y-4">
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <button id="btnStart" class="btn btn-aqua">▶ START</button>
+              <button id="btnPause" class="btn btn-star">⏯ PAUSE</button>
+              <button id="btnPrev" class="btn btn-ghost">⏮ PREVIOUS</button>
+              <button id="btnNext" class="btn btn-ghost">NEXT ⏭</button>
+            </div>
+            <button id="btnFreeze" class="btn btn-nova w-full !py-4 text-lg tracking-wide">⛔ FREEZE / TAHAN WAKTU</button>
+
+            <label class="flex items-center justify-between gap-3 cursor-pointer">
+              <span><span class="font-bold">AUTO-ADVANCE</span><span class="block text-xs text-ink-300">Pindah fase otomatis saat waktu habis (tab admin ini harus tetap terbuka).</span></span>
+              <input id="chkAuto" type="checkbox" class="sr-only"><span class="switch"></span>
+            </label>
+
+            <div>
+              <div class="text-xs tracking-[.2em] font-bold text-ink-300 mb-2">PENYESUAIAN WAKTU</div>
+              <div class="flex flex-wrap gap-2">
+                <button class="btn btn-ghost !px-3" data-adj="-30">−30d</button>
+                <button class="btn btn-ghost !px-3" data-adj="-15">−15d</button>
+                <button class="btn btn-ghost !px-3" data-adj="15">+15d</button>
+                <button class="btn btn-ghost !px-3" data-adj="30">+30d</button>
+                <button class="btn btn-ghost !px-3" data-adj="60">+60d</button>
+              </div>
+              <div class="mt-2 flex gap-2">
+                <input id="adjInput" class="field mono" placeholder="detik, mis. +45 atau -10" inputmode="numeric">
+                <button id="btnAdj" class="btn btn-ghost">Terapkan</button>
+              </div>
+            </div>
+
+            <div>
+              <div class="text-xs tracking-[.2em] font-bold text-ink-300 mb-2">LONCAT KE FASE</div>
+              <div class="flex gap-2"><select id="jumpSel" class="field"></select><button id="btnJump" class="btn btn-ghost">Loncat</button></div>
+            </div>
+          </div>
+
+          <div class="glass p-5 space-y-3">
+            <div class="text-xs tracking-[.2em] font-bold text-ink-300">SUARA (WEB AUDIO)</div>
+            <label class="flex items-center justify-between cursor-pointer"><span class="font-semibold">Suara di layar Admin ini</span>
+              <input id="chkAdminSound" type="checkbox" class="sr-only" checked><span class="switch"></span></label>
+            <label class="flex items-center justify-between cursor-pointer"><span class="font-semibold">Suara di semua layar IFP</span>
+              <input id="chkIfpSound" type="checkbox" class="sr-only" checked><span class="switch"></span></label>
+            <div class="flex flex-wrap gap-2 pt-1">
+              <button class="btn btn-ghost !py-1.5 text-sm" data-bell="start">🔔 Tes bel Start</button>
+              <button class="btn btn-ghost !py-1.5 text-sm" data-bell="move">🔔 Tes bel Pindah Pos</button>
+              <button class="btn btn-ghost !py-1.5 text-sm" data-bell="warn">🔔 Tes 30 detik</button>
+            </div>
+            <button id="btnReset" class="btn btn-ghost !py-1.5 text-sm text-nova w-full">↺ Reset acara ke awal</button>
+          </div>
+        </div>
+
+        <div>
+          <div class="flex items-end justify-between mb-3">
+            <h3 class="text-lg font-extrabold">Matriks 12 Ruangan <span class="text-ink-300 font-medium text-sm">· live + heartbeat</span></h3>
+            <div class="text-xs text-ink-300 flex gap-3"><span><i class="inline-block w-2 h-2 rounded-full bg-aqua"></i> online</span><span><i class="inline-block w-2 h-2 rounded-full bg-nova"></i> terputus</span><span><i class="inline-block w-2 h-2 rounded-full bg-white/30"></i> belum pernah</span></div>
+          </div>
+          <div id="matrix" class="grid grid-cols-2 md:grid-cols-3 gap-3"></div>
+        </div>
+      </section>
+
+      <!-- ============================ QUESTIONS ============================ -->
+      <section id="tab-soal" class="hidden">
+        <div class="glass p-4 mb-5 text-sm text-ink-200">
+          Seret &amp; lepas gambar ke slot, atau klik slot untuk memilih file. Gambar otomatis dikompres (maks. lebar 1280px, kualitas 0,8) dan disimpan sebagai Base64 di Firestore.
+          Seret banyak file ke area <b class="text-white">“Unggah massal”</b> untuk mengisi slot kosong berurutan (urut nama file).
+        </div>
+        <div id="uploader" class="space-y-5"></div>
+        <input id="filePick" type="file" accept="image/*" class="hidden">
+      </section>
+
+      <!-- ============================ CONFIG ============================ -->
+      <section id="tab-config" class="hidden grid gap-5 lg:grid-cols-2">
+        <div class="glass p-5">
+          <h3 class="text-lg font-extrabold">Durasi Rundown</h3>
+          <p class="text-sm text-ink-300 mt-1">Format <span class="mono">mm:ss</span> (atau detik). Durasi baru berlaku untuk fase yang dimulai setelah disimpan.</p>
+          <div id="durFields" class="mt-4 grid sm:grid-cols-2 gap-3"></div>
+          <div id="durTotal" class="mt-4 text-sm text-ink-200"></div>
+        </div>
+        <div class="glass p-5 space-y-4">
+          <div>
+            <h3 class="text-lg font-extrabold">PIN Admin</h3>
+            <input id="pinField" class="field mt-2 mono" maxlength="12" placeholder="2026">
+            <p class="text-xs text-ink-300 mt-1">Disimpan di <span class="mono">competition/config.pin</span>. Ini hanya kunci sisi-klien, bukan keamanan sungguhan.</p>
+          </div>
+          <div>
+            <h3 class="text-lg font-extrabold">Aturan Pengarahan (Intro Basecamp)</h3>
+            <textarea id="rulesField" rows="7" class="field mt-2"></textarea>
+            <p class="text-xs text-ink-300 mt-1">Satu aturan per baris. Tampil di layar P3–P8 saat Intro.</p>
+          </div>
+          <div class="flex gap-2">
+            <button id="btnSaveCfg" class="btn btn-star flex-1">💾 Simpan pengaturan</button>
+            <button id="btnDefaults" class="btn btn-ghost">Isi default</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toasts" class="fixed bottom-4 right-4 z-[120] space-y-2 w-[min(92vw,22rem)]"></div>
+  <script type="module" src="js/admin.js"></script>
+</body>
+</html>

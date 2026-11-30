@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>COSMIC — Layar Ruangan</title>
+  <meta name="theme-color" content="#0B1020">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="js/tw-config.js"></script>
+  <link rel="stylesheet" href="css/cosmic.css">
+  <style>
+    html, body { overflow: hidden; overscroll-behavior: none; }
+    #stage { background: var(--stage-bg, transparent); transition: background .4s; }
+  </style>
+</head>
+<body class="cosmic-bg no-select">
+  <div id="app" class="h-screen w-screen flex flex-col relative">
+
+    <!-- top bar -->
+    <header id="topbar" class="flex items-center gap-[2vw] px-[2vw] py-[1.2vh] border-b border-white/10 bg-ink-900/70 backdrop-blur">
+      <div class="flex items-center gap-[1.2vw] min-w-0">
+        <div id="roomId" class="font-extrabold text-[clamp(2rem,5vw,4.5rem)] leading-none px-[1.2vw] py-[.6vh] rounded-2xl bg-star text-ink-900">--</div>
+        <div class="min-w-0">
+          <div id="roomSub" class="text-[clamp(.8rem,1.4vw,1.4rem)] text-ink-200 font-semibold truncate"></div>
+          <div id="phaseLine" class="text-[clamp(.75rem,1.2vw,1.2rem)] tracking-[.12em] font-bold text-star truncate"></div>
+        </div>
+      </div>
+      <div class="ml-auto text-right leading-none">
+        <div id="timer" class="mono font-bold text-[clamp(2.8rem,7vw,6.5rem)] tracking-tight">--:--</div>
+        <div id="timerLabel" class="text-[clamp(.7rem,1.1vw,1.1rem)] tracking-[.25em] font-bold mt-1 h-[1.2em]"></div>
+      </div>
+    </header>
+    <div class="h-[.7vh] min-h-[4px] bg-white/10"><div id="bar" class="h-full origin-left bg-aqua" style="transform:scaleX(0)"></div></div>
+
+    <!-- stage -->
+    <main id="stage" class="flex-1 min-h-0 relative overflow-hidden"></main>
+
+    <!-- overlays -->
+    <div id="timeup" class="hidden pointer-events-none absolute left-1/2 top-[22%] -translate-x-1/2 z-40 px-[3vw] py-[1.5vh] rounded-3xl bg-nova text-white font-extrabold text-[clamp(2rem,5vw,4.5rem)] tracking-widest shadow-2xl pulse-warn">WAKTU HABIS</div>
+
+    <div id="freeze" class="hidden fixed inset-0 z-[90] bg-ink-950/92 backdrop-blur-sm flex flex-col items-center justify-center text-center px-8">
+      <div class="text-[clamp(4rem,10vw,9rem)]">⏸</div>
+      <h2 class="mt-4 font-extrabold text-[clamp(2.2rem,6vw,6rem)] text-nova tracking-wide">WAKTU DITAHAN SEMENTARA</h2>
+      <p class="mt-4 text-[clamp(1.1rem,2.2vw,2.2rem)] text-ink-200">Mohon tunggu arahan pengawas. Sisa waktu:</p>
+      <div id="freezeTime" class="mono mt-3 font-bold text-[clamp(3rem,8vw,7rem)]">--:--</div>
+    </div>
+
+    <div id="paused" class="hidden absolute z-40 right-[2vw] top-[18vh] px-5 py-2 rounded-full bg-star text-ink-900 font-extrabold tracking-widest text-[clamp(.9rem,1.6vw,1.6rem)]">⏸ DIJEDA</div>
+    <div id="netchip" class="hidden fixed top-2 left-1/2 -translate-x-1/2 z-[95] px-4 py-1 rounded-full bg-amber-500/90 text-ink-900 text-xs font-bold">Menyambung… timer tetap berjalan lokal</div>
+    <button id="soundHint" class="hidden fixed bottom-4 right-4 z-[95] px-4 py-2 rounded-full bg-white/15 backdrop-blur text-sm font-semibold">🔇 Ketuk untuk mengaktifkan suara</button>
+
+    <!-- hidden corner controls (long-press the lock to switch room) -->
+    <div class="fixed bottom-1 left-1 z-[96] flex gap-1 opacity-20 hover:opacity-80 transition">
+      <button id="lockBtn" class="w-10 h-10 rounded-full text-lg" title="Tahan 1,5 detik untuk ganti ruangan">🔒</button>
+      <button id="muteBtn" class="w-10 h-10 rounded-full text-lg" title="Suara ruangan ini">🔊</button>
+    </div>
+
+    <!-- setup overlay -->
+    <div id="setup" class="hidden fixed inset-0 z-[100] cosmic-bg stars overflow-auto">
+      <div class="relative z-10 max-w-5xl mx-auto px-6 py-10">
+        <div class="text-center">
+          <div class="text-xs tracking-[.3em] text-star font-bold">COSMIC · SETUP LAYAR</div>
+          <h1 class="mt-3 font-extrabold text-4xl sm:text-5xl">Pilih ruangan untuk layar ini</h1>
+          <p class="mt-3 text-ink-200">Pilihan disimpan di perangkat ini. Setelah refresh, ruangan dipulihkan otomatis.</p>
+        </div>
+        <div id="roomGrid" class="mt-10 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4"></div>
+        <p class="mt-8 text-center text-ink-300 text-sm">Ketuk ruangan → layar penuh, suara, dan wake-lock aktif. Untuk mengganti, tahan ikon 🔒 di pojok kiri bawah selama 1,5 detik.</p>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="js/room.js"></script>
+</body>
+</html>

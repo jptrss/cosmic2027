@@ -1,0 +1,11 @@
+rules_version = '2';
+// COSMIC — event-day rules. The app has no Firebase Auth (PIN is a client-side lock only),
+// so the database is open for the duration of the event. Switch to read-only / delete the
+// project after the event. Restrict further with App Check if you need real protection.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if true;
+    }
+  }
+}

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>COSMIC — Portal Olimpiade</title>
+  <meta name="theme-color" content="#0B1020">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="js/tw-config.js"></script>
+  <link rel="stylesheet" href="css/cosmic.css">
+</head>
+<body class="cosmic-bg stars min-h-screen">
+  <main class="relative z-10 mx-auto max-w-6xl px-5 py-10 sm:py-16 flex flex-col min-h-screen">
+    <header class="text-center mb-12 sm:mb-16 fade-in">
+      <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full glass text-xs tracking-[.25em] text-ink-200 font-semibold">
+        <span class="w-2 h-2 rounded-full bg-aqua pulse-warn"></span> OLIMPIADE AKADEMIK
+      </div>
+      <h1 class="mt-6 font-extrabold tracking-tight text-[clamp(3.5rem,11vw,8rem)] leading-none">
+        <span class="bg-gradient-to-br from-star via-[#ff8f6b] to-iris bg-clip-text text-transparent">COSMIC</span>
+      </h1>
+      <p class="mt-4 text-ink-200 text-lg sm:text-xl">Competition of <b class="text-white">S</b>cience, <b class="text-white">S</b>ocial, and <b class="text-white">M</b>athematics</p>
+      <p class="mt-2 text-ink-300 text-sm">MTK · IPA · IPS &nbsp;—&nbsp; SD &amp; SMP &nbsp;—&nbsp; 12 ruang · 12 grup · satu waktu</p>
+    </header>
+
+    <section class="grid gap-5 md:grid-cols-3 fade-in" style="animation-delay:.1s">
+      <a href="/admin.html" class="group glass p-7 hover:bg-white/[.08] transition relative overflow-hidden">
+        <div class="absolute -right-10 -top-10 w-40 h-40 rounded-full bg-star/15 blur-2xl group-hover:bg-star/30 transition"></div>
+        <div class="text-star text-xs font-bold tracking-[.25em]">01 · OPERATOR</div>
+        <h2 class="mt-3 text-2xl font-extrabold">Management Control</h2>
+        <p class="mt-2 text-ink-200 text-sm leading-relaxed">Mission Control: timer, freeze, penyesuaian waktu, bank soal, dan pantauan 12 ruang. Dilindungi PIN.</p>
+        <div class="mt-6 inline-flex items-center gap-2 font-bold text-star">Buka dashboard <span class="group-hover:translate-x-1 transition">→</span></div>
+      </a>
+      <a href="/room.html" class="group glass p-7 hover:bg-white/[.08] transition relative overflow-hidden">
+        <div class="absolute -right-10 -top-10 w-40 h-40 rounded-full bg-aqua/15 blur-2xl group-hover:bg-aqua/30 transition"></div>
+        <div class="text-aqua text-xs font-bold tracking-[.25em]">02 · LAYAR RUANGAN</div>
+        <h2 class="mt-3 text-2xl font-extrabold">IFP Room Display</h2>
+        <p class="mt-2 text-ink-200 text-sm leading-relaxed">Mode kiosk layar penuh untuk P1–P10, J1, J2. Pilih ruang sekali, lalu berjalan otomatis dari awal sampai akhir.</p>
+        <div class="mt-6 inline-flex items-center gap-2 font-bold text-aqua">Buka layar ruang <span class="group-hover:translate-x-1 transition">→</span></div>
+      </a>
+      <a href="/guide.html" class="group glass p-7 hover:bg-white/[.08] transition relative overflow-hidden">
+        <div class="absolute -right-10 -top-10 w-40 h-40 rounded-full bg-iris/20 blur-2xl group-hover:bg-iris/35 transition"></div>
+        <div class="text-iris text-xs font-bold tracking-[.25em]">03 · TOUR GUIDE</div>
+        <h2 class="mt-3 text-2xl font-extrabold">Tour Guide Pocket View</h2>
+        <p class="mt-2 text-ink-200 text-sm leading-relaxed">Tampilan ringan di ponsel: posisi grup, tujuan berikutnya, dan arah tangga untuk setiap perpindahan.</p>
+        <div class="mt-6 inline-flex items-center gap-2 font-bold text-iris">Buka tampilan guide <span class="group-hover:translate-x-1 transition">→</span></div>
+      </a>
+    </section>
+
+    <footer class="mt-auto pt-14 text-center text-xs text-ink-300">
+      Sinkron real-time via Firebase Firestore · timer dihitung lokal di setiap layar
+    </footer>
+  </main>
+</body>
+</html>

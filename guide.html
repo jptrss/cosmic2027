@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>COSMIC — Tour Guide</title>
+  <meta name="theme-color" content="#0B1020">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="js/tw-config.js"></script>
+  <link rel="stylesheet" href="css/cosmic.css">
+</head>
+<body class="cosmic-bg min-h-screen">
+  <div class="max-w-md mx-auto px-4 pb-24 pt-[max(1rem,env(safe-area-inset-top))]">
+
+    <header class="flex items-center justify-between gap-3 py-2">
+      <a href="/" class="text-xs tracking-[.25em] font-bold text-ink-300">COSMIC · GUIDE</a>
+      <button id="changeBtn" class="btn btn-ghost !py-1.5 !px-3 text-sm">Ganti grup</button>
+    </header>
+
+    <!-- group picker -->
+    <section id="picker" class="hidden">
+      <h1 class="mt-4 text-2xl font-extrabold">Kamu memandu grup mana?</h1>
+      <p class="mt-1 text-ink-200 text-sm">Pilihan disimpan di ponsel ini.</p>
+      <div id="groupGrid" class="mt-5 grid grid-cols-2 gap-3"></div>
+    </section>
+
+    <!-- live view -->
+    <section id="view" class="hidden space-y-4">
+      <div id="groupChip" class="mt-2"></div>
+
+      <div id="timerCard" class="glass p-5 text-center">
+        <div id="phaseName" class="text-xs tracking-[.2em] font-bold text-star"></div>
+        <div id="timer" class="mono font-bold text-6xl mt-2">--:--</div>
+        <div id="timerNote" class="text-sm font-bold mt-1 h-5"></div>
+        <div class="mt-3 h-1.5 rounded-full bg-white/10 overflow-hidden"><div id="bar" class="h-full origin-left bg-aqua" style="transform:scaleX(0)"></div></div>
+      </div>
+
+      <div id="nowCard" class="glass p-5"></div>
+      <div id="nextCard" class="glass p-5"></div>
+
+      <details class="glass p-4">
+        <summary class="cursor-pointer font-bold">Rute lengkap grup ini</summary>
+        <div id="route" class="mt-3 grid grid-cols-3 gap-2 text-sm"></div>
+      </details>
+    </section>
+
+    <div id="offline" class="hidden fixed bottom-3 left-1/2 -translate-x-1/2 px-4 py-1.5 rounded-full bg-amber-500 text-ink-900 text-xs font-bold">Menyambung…</div>
+  </div>
+  <script type="module" src="js/guide.js"></script>
+</body>
+</html>
