@@ -27,7 +27,8 @@ competition/liveState   { phaseIndex, phaseEndTime, phaseDurationMs, isFrozen, f
                           remainingOnFreeze, autoAdvance, ifpMuted, seq }
 questions/{subjectId}                 { subject, updatedAt }
 questions/{subjectId}/images/{slot}   { data:'data:image/webp;base64,…', w, h, bytes }   slot = r1..r10, e1..e3
-rooms/{roomId}          { lastSeenMs, phaseIndex, wakeLock, imgs, muted }   (heartbeat every 5 s)
+rooms/{roomId}          { lastSeenMs, phaseIndex, wakeLock, imgs, muted, customAudio }   (heartbeat every 5 s)
+audio/{kind}            { name, mime, bytes, chunks, updatedAt }  +  audio/{kind}/parts/{n} { n, d }
 meta/clock_{id}         { t: serverTimestamp }   (server-clock offset probe)
 ```
 `subjectId` ∈ `MTK_SD, IPA_SD, IPS_SD, MTK_SMP, IPA_SMP, IPS_SMP`.
@@ -43,8 +44,26 @@ Images sit in a sub-collection (not all in one document) because a Firestore doc
 INTRO 15:00 → PINDAH POS AWAL 03:00 → 12 × (SOAL 04:00 → PINDAH 01:30) → TRANSISI RONDE 2 06:00 → RONDE 2 30:00 → PENUTUPAN 10:00.
 The PINDAH POS after R12 is skipped: TRANSISI RONDE 2 is that movement (everyone walks to their basecamp).
 
-## Stairs
-Going up (Lt. 2 → 3) = **Tangga Selatan**, going down (Lt. 3 → 2) = **Tangga Utara** (J1 → P6 up, J2 → P1 down).
+## Lantai, tangga & urutan soal
+* **J1 = Lantai 3** (dekat Tangga Utara), **J2 = Lantai 2** (dekat Tangga Selatan).
+  Jalur: P1–P5 (Lt.2) → **naik via Tangga Utara** → J1 → P6–P10 (Lt.3) → **turun via Tangga Selatan** → J2 → P1.
+  Konvensi yang sama dipakai di semua perpindahan (juga ke/dari Basecamp): naik = Tangga Utara, turun = Tangga Selatan
+  (ubah di `STAIRS` pada `js/rotation-engine.js` bila perlu).
+* **Soal tetap per ruang:** P1 selalu Soal 1, P2 Soal 2 … P10 Soal 10, di setiap rotasi (J1/J2 = Sesi Jeda).
+  Di Bank Soal, slot "Soal N" = gambar yang tampil di ruang PN.
+
+## Suara bel
+Bel bawaan (sintesis): Start ≈ 6 dtk, Pindah Pos ≈ 9 dtk, Peringatan 30 dtk ≈ 3,5 dtk.
+Admin → **Pengaturan → Suara Bel**: unggah audio sendiri (mp3/wav/ogg/m4a, maks. 2 MB) per jenis bel; diputar penuh di semua IFP & Admin.
+Disimpan di Firestore `audio/{start|move|warn}` + `audio/{kind}/parts/{n}` (dipecah per 700 KB). Jika rules proyek kamu dibatasi per koleksi, tambahkan:
+```
+match /audio/{k} { allow read, write: if true; }
+match /audio/{k}/parts/{p} { allow read, write: if true; }
+```
+
+## Tampilan soal di IFP
+Layar soal memakai header satu baris tipis (~6% tinggi layar: ruang, grup, "Soal ke-X dari 10", timer); gambar mengisi seluruh area di bawahnya.
+Bila gambar lebih tinggi daripada panel, tombol **↔ Lebar penuh** muncul: gambar selebar panel penuh dan bisa digeser naik/turun (pilihan diingat per perangkat).
 
 ## Free-tier budget (Spark plan, 20 k writes / 50 k reads per day)
 The 12 heartbeats every 5 s are ~17 k writes in a 2 h event, and the admin reads each of them. That fits, but **don't run long rehearsals with all 12 screens open on the same day**; heartbeat rate is the `setInterval(beat, 5000)` in `js/room.js`.

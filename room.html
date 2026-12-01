@@ -14,26 +14,37 @@
   <style>
     html, body { overflow: hidden; overscroll-behavior: none; }
     #stage { background: var(--stage-bg, transparent); transition: background .4s; }
+    /* ---- compact header: question screens give almost the whole panel to the question ---- */
+    #topChips { display: none; }
+    body.compact #topChips { display: flex; flex: 1; min-width: 0; align-items: center; gap: .8vw; overflow: hidden; white-space: nowrap; }
+    body.compact #topbar { padding: .3vh .9vw; gap: 1vw; }
+    body.compact #roomId { font-size: clamp(1.1rem, 2.2vw, 2.2rem) !important; padding: .15vh .8vw !important; border-radius: .6rem !important; }
+    body.compact #roomText { display: none; }
+    body.compact #timerBlock { display: flex; flex-direction: row-reverse; align-items: center; gap: .8vw; }
+    body.compact #timer { font-size: clamp(1.5rem, 3.4vw, 3.6rem) !important; }
+    body.compact #timerLabel { margin: 0 !important; height: auto !important; font-size: clamp(.6rem, .9vw, .9rem) !important; letter-spacing: .12em !important; }
+    body.compact #barWrap { height: 4px !important; min-height: 0 !important; }
   </style>
 </head>
 <body class="cosmic-bg no-select">
   <div id="app" class="h-screen w-screen flex flex-col relative">
 
-    <!-- top bar -->
-    <header id="topbar" class="flex items-center gap-[2vw] px-[2vw] py-[1.2vh] border-b border-white/10 bg-ink-900/70 backdrop-blur">
+    <!-- top bar (shrinks to one slim row on question screens: body.compact) -->
+    <header id="topbar" class="flex items-center gap-[2vw] px-[2vw] py-[1.2vh] border-b border-white/10 bg-ink-900/80 backdrop-blur">
       <div class="flex items-center gap-[1.2vw] min-w-0">
         <div id="roomId" class="font-extrabold text-[clamp(2rem,5vw,4.5rem)] leading-none px-[1.2vw] py-[.6vh] rounded-2xl bg-star text-ink-900">--</div>
-        <div class="min-w-0">
+        <div id="roomText" class="min-w-0">
           <div id="roomSub" class="text-[clamp(.8rem,1.4vw,1.4rem)] text-ink-200 font-semibold truncate"></div>
           <div id="phaseLine" class="text-[clamp(.75rem,1.2vw,1.2rem)] tracking-[.12em] font-bold text-star truncate"></div>
         </div>
       </div>
-      <div class="ml-auto text-right leading-none">
+      <div id="topChips"></div>
+      <div id="timerBlock" class="ml-auto text-right leading-none">
         <div id="timer" class="mono font-bold text-[clamp(2.8rem,7vw,6.5rem)] tracking-tight">--:--</div>
         <div id="timerLabel" class="text-[clamp(.7rem,1.1vw,1.1rem)] tracking-[.25em] font-bold mt-1 h-[1.2em]"></div>
       </div>
     </header>
-    <div class="h-[.7vh] min-h-[4px] bg-white/10"><div id="bar" class="h-full origin-left bg-aqua" style="transform:scaleX(0)"></div></div>
+    <div id="barWrap" class="h-[.7vh] min-h-[4px] bg-white/10"><div id="bar" class="h-full origin-left bg-aqua" style="transform:scaleX(0)"></div></div>
 
     <!-- stage -->
     <main id="stage" class="flex-1 min-h-0 relative overflow-hidden"></main>
@@ -48,7 +59,7 @@
       <div id="freezeTime" class="mono mt-3 font-bold text-[clamp(3rem,8vw,7rem)]">--:--</div>
     </div>
 
-    <div id="paused" class="hidden absolute z-40 right-[2vw] top-[18vh] px-5 py-2 rounded-full bg-star text-ink-900 font-extrabold tracking-widest text-[clamp(.9rem,1.6vw,1.6rem)]">⏸ DIJEDA</div>
+    <div id="paused" class="hidden absolute z-40 right-[2vw] top-[9vh] px-5 py-2 rounded-full bg-star text-ink-900 font-extrabold tracking-widest text-[clamp(.9rem,1.6vw,1.6rem)]">⏸ DIJEDA</div>
     <div id="netchip" class="hidden fixed top-2 left-1/2 -translate-x-1/2 z-[95] px-4 py-1 rounded-full bg-amber-500/90 text-ink-900 text-xs font-bold">Menyambung… timer tetap berjalan lokal</div>
     <button id="soundHint" class="hidden fixed bottom-4 right-4 z-[95] px-4 py-2 rounded-full bg-white/15 backdrop-blur text-sm font-semibold">🔇 Ketuk untuk mengaktifkan suara</button>
 

@@ -131,7 +131,7 @@
       <section id="tab-soal" class="hidden">
         <div class="glass p-4 mb-5 text-sm text-ink-200">
           Seret &amp; lepas gambar ke slot, atau klik slot untuk memilih file. Gambar otomatis dikompres (maks. lebar 1280px, kualitas 0,8) dan disimpan sebagai Base64 di Firestore.
-          Seret banyak file ke area <b class="text-white">“Unggah massal”</b> untuk mengisi slot kosong berurutan (urut nama file).
+          <b class="text-white">Soal N selalu tampil di ruang PN</b> (P1 = Soal 1 … P10 = Soal 10, di setiap rotasi). Seret banyak file ke area <b class="text-white">“Unggah massal”</b> untuk mengisi slot kosong berurutan (urut nama file).
         </div>
         <div id="uploader" class="space-y-5"></div>
         <input id="filePick" type="file" accept="image/*" class="hidden">
@@ -160,6 +160,13 @@
             <button id="btnSaveCfg" class="btn btn-star flex-1">💾 Simpan pengaturan</button>
             <button id="btnDefaults" class="btn btn-ghost">Isi default</button>
           </div>
+        </div>
+
+        <div class="glass p-5 lg:col-span-2">
+          <h3 class="text-lg font-extrabold">Suara Bel</h3>
+          <p class="text-sm text-ink-300 mt-1">Bel bawaan sekarang lebih panjang (Start ≈ 6 dtk, Pindah Pos ≈ 9 dtk, Peringatan ≈ 3,5 dtk). Atau unggah audio sendiri (mp3 / wav / ogg / m4a, maks. 2 MB) — diputar penuh di semua layar IFP &amp; Admin.</p>
+          <div id="audioRows" class="mt-4 space-y-3"></div>
+          <input id="audioPick" type="file" accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac" class="hidden">
         </div>
       </section>
     </main>
