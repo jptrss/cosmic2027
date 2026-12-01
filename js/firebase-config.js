@@ -9,17 +9,17 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import {
   initializeFirestore, getFirestore, persistentLocalCache, persistentMultipleTabManager,
-  doc, collection, onSnapshot, setDoc, getDocFromServer, deleteDoc, runTransaction, serverTimestamp,
+  doc, collection, onSnapshot, setDoc, getDocs, getDocFromServer, deleteDoc, runTransaction, serverTimestamp,
 } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 import { SUBJECT_IDS, setServerOffset, serverNow } from './rotation-engine.js';
 
 const firebaseConfig = {
-  apiKey: "AIzaSyD-nf8xOOAQad6v-PO5ENlIaP7RsFeyH6k",
-  authDomain: "cosmic2027-90c71.firebaseapp.com",
-  projectId: "cosmic2027-90c71",
-  storageBucket: "cosmic2027-90c71.firebasestorage.app",
-  messagingSenderId: "243178687133",
-  appId: "1:243178687133:web:e32e3ae7f9fc29eddfa274",
+  apiKey: 'YOUR_API_KEY',                       // <-- paste
+  authDomain: 'YOUR_PROJECT_ID.firebaseapp.com', // <-- paste
+  projectId: 'YOUR_PROJECT_ID',                 // <-- paste
+  storageBucket: 'YOUR_PROJECT_ID.appspot.com', // (unused, kept for completeness)
+  messagingSenderId: 'YOUR_SENDER_ID',          // <-- paste
+  appId: 'YOUR_APP_ID',                         // <-- paste
 };
 
 export const CONFIGURED = !String(firebaseConfig.apiKey).startsWith('YOUR_');
@@ -36,7 +36,7 @@ try {
   console.warn('[COSMIC] persistent cache unavailable, using default Firestore.', e);
   db = getFirestore(app);
 }
-export { db, doc, collection, onSnapshot, setDoc, deleteDoc, runTransaction };
+export { db, doc, collection, onSnapshot, setDoc, deleteDoc, runTransaction, getDocs };
 
 // ---------------------------------------------------------------- refs -----
 export const liveRef = () => doc(db, 'competition', 'liveState');
@@ -72,6 +72,74 @@ export function watchQuestionImages(onChange) {
     }, (e) => console.error('[questions]', sid, e))
   );
   return () => unsubs.forEach((u) => u());
+}
+
+// ------------------------------------------------------------ custom audio ---
+/**
+ * Custom bell files (optional). Layout:
+ *   audio/{start|move|warn}                { kind, name, mime, bytes, chunks, updatedAt }
+ *   audio/{kind}/parts/{0..n-1}            { n, d: <base64 slice> }
+ * Files are split into 700k-char slices because one Firestore document is capped at 1 MiB.
+ */
+export const AUDIO_MAX_BYTES = 2000000;
+const AUDIO_CHUNK = 700000;
+
+const fileToBase64 = (file) => new Promise((res, rej) => {
+  const fr = new FileReader();
+  fr.onload = () => res(String(fr.result).split(',')[1] || '');
+  fr.onerror = () => rej(fr.error);
+  fr.readAsDataURL(file);
+});
+
+export async function saveAudio(kind, file) {
+  if (file.size > AUDIO_MAX_BYTES) throw new Error(`File terlalu besar (maks ${AUDIO_MAX_BYTES / 1000000} MB)`);
+  const b64 = await fileToBase64(file);
+  const chunks = [];
+  for (let i = 0; i < b64.length; i += AUDIO_CHUNK) chunks.push(b64.slice(i, i + AUDIO_CHUNK));
+  for (let i = 0; i < chunks.length; i++) await setDoc(doc(db, 'audio', kind, 'parts', String(i)), { n: i, d: chunks[i] });
+  // meta last: clients only (re)load once the meta document changes
+  await setDoc(doc(db, 'audio', kind), {
+    kind, name: file.name, mime: file.type || 'audio/mpeg', bytes: file.size, chunks: chunks.length, updatedAt: Date.now(),
+  });
+  // drop stale slices from a previous, longer file
+  const old = await getDocs(collection(db, 'audio', kind, 'parts'));
+  await Promise.all(old.docs.filter((d) => d.data().n >= chunks.length).map((d) => deleteDoc(d.ref || doc(db, 'audio', kind, 'parts', d.id))));
+}
+
+export async function deleteAudio(kind) {
+  await deleteDoc(doc(db, 'audio', kind)); // meta first => every client falls back to the default bell
+  const parts = await getDocs(collection(db, 'audio', kind, 'parts'));
+  await Promise.all(parts.docs.map((d) => deleteDoc(doc(db, 'audio', kind, 'parts', d.id))));
+}
+
+async function fetchAudioBuffer(meta) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const snap = await getDocs(collection(db, 'audio', meta.kind, 'parts'));
+    const parts = snap.docs.map((d) => d.data()).filter((p) => p.n < meta.chunks).sort((a, b) => a.n - b.n);
+    if (parts.length === meta.chunks) {
+      const bin = atob(parts.map((p) => p.d).join(''));
+      const u8 = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      return u8.buffer;
+    }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  throw new Error('audio parts incomplete');
+}
+
+/** onAudio(kind, { arrayBuffer, meta } | null). Called once per change (and once on load). */
+export function watchCustomAudio(onAudio) {
+  const seen = new Map();
+  return onSnapshot(collection(db, 'audio'), (snap) => {
+    snap.docChanges().forEach(async (ch) => {
+      const kind = ch.doc.id, meta = ch.doc.data();
+      if (ch.type === 'removed') { seen.delete(kind); onAudio(kind, null); return; }
+      if (seen.get(kind) === meta.updatedAt) return;
+      seen.set(kind, meta.updatedAt);
+      try { onAudio(kind, { arrayBuffer: await fetchAudioBuffer({ ...meta, kind }), meta }); }
+      catch (e) { console.warn('[audio] load failed', kind, e); seen.delete(kind); }
+    });
+  }, (e) => console.error('[audio]', e));
 }
 
 // ----------------------------------------------------------- server clock ---

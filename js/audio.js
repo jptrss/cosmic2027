@@ -1,10 +1,26 @@
 // ============================================================================
 // COSMIC — audio.js
-// Web Audio API synthesised bells (no mp3 files) + a watcher that decides WHEN to ring.
+// Web Audio API bells. Default = synthesised (no mp3 needed, now much longer).
+// Optional: custom audio per bell kind (uploaded by admin, stored in Firestore `audio/*`).
+// Plus a watcher that decides WHEN to ring.
 // ============================================================================
 
+/** Approximate length (seconds) of the built-in synthesised bells. */
+export const DEFAULT_BELL_SECONDS = { start: 6, move: 9, warn: 3.5 };
+export const BELL_KINDS = ['start', 'move', 'warn'];
+export const BELL_LABELS = {
+  start: 'Bel Mulai (awal fase soal / uraian)',
+  move: 'Bel Pindah Pos',
+  warn: 'Peringatan 30 detik',
+};
+
 export class BellBox {
-  constructor() { this.ctx = null; this.master = null; }
+  constructor() {
+    this.ctx = null; this.master = null;
+    this.raw = {};     // kind -> ArrayBuffer (custom file, undecoded)
+    this.custom = {};  // kind -> AudioBuffer (decoded)
+    this.active = null; // currently playing custom source
+  }
 
   ensure() {
     if (!this.ctx) {
@@ -25,6 +41,26 @@ export class BellBox {
   }
   get ready() { return !!this.ctx && this.ctx.state === 'running'; }
 
+  // ----------------------------------------------------------- custom audio --
+  /** payload: { arrayBuffer } | null (null = back to the synthesised default). */
+  async setCustom(kind, payload) {
+    if (!payload) { delete this.raw[kind]; delete this.custom[kind]; return false; }
+    this.raw[kind] = payload.arrayBuffer;
+    const c = this.ensure();
+    if (!c) return false;
+    try {
+      this.custom[kind] = await c.decodeAudioData(this.raw[kind].slice(0));
+      return true;
+    } catch (e) {
+      console.warn('[audio] custom file for', kind, 'cannot be decoded; using default', e);
+      delete this.custom[kind];
+      return false;
+    }
+  }
+  customInfo(kind) { const b = this.custom[kind]; return b ? { duration: b.duration } : null; }
+  stop() { try { this.active?.stop(); } catch {} this.active = null; }
+
+  // -------------------------------------------------------------- synthesis --
   /** One bell strike: a handful of inharmonic sine partials with exponential decay. */
   _bell(freq, t0, dur = 1.6, gain = 0.28) {
     const c = this.ctx;
@@ -39,7 +75,7 @@ export class BellBox {
       o.start(t0); o.stop(t0 + dur + 0.1);
     });
   }
-  _beep(freq, t0, len = 0.14, gain = 0.22) {
+  _beep(freq, t0, len = 0.16, gain = 0.22) {
     const c = this.ctx, o = c.createOscillator(), g = c.createGain();
     o.type = 'triangle'; o.frequency.value = freq;
     g.gain.setValueAtTime(0.0001, t0);
@@ -49,20 +85,34 @@ export class BellBox {
     o.start(t0); o.stop(t0 + len + 0.05);
   }
 
-  /** kind: 'start' (rising chime) | 'move' (ding-dong x3) | 'warn' (30-second beeps) */
+  /** kind: 'start' (~6 s rising chimes) | 'move' (~9 s five ding-dongs) | 'warn' (~3.5 s three beep triplets) */
   play(kind) {
     const c = this.ensure();
     if (!c || c.state !== 'running') return false;
+
+    if (this.custom[kind]) {               // uploaded file: plays in full
+      this.stop();
+      const src = c.createBufferSource();
+      src.buffer = this.custom[kind];
+      src.connect(this.master);
+      src.start();
+      this.active = src;
+      return true;
+    }
+
     const t = c.currentTime + 0.03;
+    const notes = [523.25, 659.25, 783.99, 1046.5];
     if (kind === 'start') {
-      [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => this._bell(f, t + i * 0.13, 1.8, 0.24));
+      notes.forEach((f, i) => this._bell(f, t + i * 0.16, 3.2, 0.22));          // first rise
+      notes.forEach((f) => this._bell(f, t + 0.9, 4.6, 0.14));                  // sustained chord
+      notes.forEach((f, i) => this._bell(f, t + 2.4 + i * 0.16, 3.2, 0.18));    // second rise
     } else if (kind === 'move') {
-      for (let i = 0; i < 3; i++) {
-        this._bell(783.99, t + i * 1.1, 1.3, 0.3);
-        this._bell(587.33, t + i * 1.1 + 0.5, 1.5, 0.3);
+      for (let i = 0; i < 5; i++) {
+        this._bell(783.99, t + i * 1.5, 1.7, 0.3);
+        this._bell(587.33, t + i * 1.5 + 0.7, 1.9, 0.3);
       }
     } else if (kind === 'warn') {
-      [0, 0.25, 0.5].forEach((d) => this._beep(988, t + d));
+      [0, 1.4, 2.8].forEach((base) => [0, 0.25, 0.5].forEach((d) => this._beep(988, t + base + d)));
     }
     return true;
   }

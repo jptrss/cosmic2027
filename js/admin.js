@@ -6,13 +6,14 @@
 import {
   db, doc, collection, onSnapshot, setDoc, deleteDoc, runTransaction,
   liveRef, configRef, subscribeLive, subscribeConfig, watchQuestionImages, startClockSync, showConfigWarning,
+  watchCustomAudio, saveAudio, deleteAudio, AUDIO_MAX_BYTES,
 } from './firebase-config.js';
 import {
   ROOM_IDS, SUBJECT_IDS, SUBJECTS, BASECAMPS, ROUND1_SLOTS, ESSAY_SLOTS, ALL_SLOTS, imageKey, DEFAULT_CONFIG, DEFAULT_LIVE,
   buildPhases, remainingMs, liveStatus, formatClock, parseDuration, parseSignedSeconds, totalSeconds, serverNow, getServerOffset,
   phaseHeadline, roomOccupants, questionNo, nextRoom, basecampRoom, FLOOR, isRestRoom,
 } from './rotation-engine.js';
-import { BellBox, createBellWatcher } from './audio.js';
+import { BellBox, createBellWatcher, BELL_KINDS, BELL_LABELS, DEFAULT_BELL_SECONDS } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -23,7 +24,7 @@ const S = {
   config: structuredClone(DEFAULT_CONFIG), configLoaded: false, configSynced: false, configExists: false, configError: null,
   phases: buildPhases(), live: null, liveLoaded: false, synced: false,
   rooms: new Map(), images: new Map(), unlocked: false, tab: 'control',
-  adminSound: ls.get('cosmic_admin_sound') !== '0', busy: new Set(), pending: null,
+  adminSound: ls.get('cosmic_admin_sound') !== '0', busy: new Set(), pending: null, audio: {}, audioBusy: null, audioKind: null,
 };
 
 showConfigWarning();
@@ -64,7 +65,7 @@ function unlock() {
   S.unlocked = true;
   $('pinModal').classList.add('hidden'); $('app').classList.remove('hidden');
   bells.unlock();
-  buildStatic(); renderAll(); maybeInit();
+  buildStatic(); renderAll(); renderAudio(); maybeInit();
 }
 $('lockBtn').addEventListener('click', () => { try { sessionStorage.removeItem('cosmic_admin_ok'); } catch {} location.reload(); });
 
@@ -381,7 +382,7 @@ setInterval(() => { if (S.unlocked) renderMatrix(); }, 1000);
 
 // ----------------------------------------------------------------- uploader --
 const MAX_B64 = 950000; // keep each Firestore document under the 1 MiB limit
-const slotLabel = (s) => s[0] === 'r' ? `Rotasi ${s.slice(1)}` : `Uraian ${s.slice(1)}`;
+const slotLabel = (s) => s[0] === 'r' ? `Soal ${s.slice(1)} (ruang P${s.slice(1)})` : `Uraian ${s.slice(1)}`;
 
 function renderUploader() {
   $('uploader').innerHTML = SUBJECT_IDS.map((sid) => {
@@ -405,7 +406,7 @@ function renderUploader() {
         <span class="text-sm ${filled === 13 ? 'text-aqua' : 'text-ink-300'} font-semibold">${filled}/13 slot terisi</span>
         <div data-bulk="${sid}" class="ml-auto px-4 py-2 rounded-xl border border-dashed border-white/25 text-sm text-ink-200 cursor-pointer hover:bg-white/5">⇪ Unggah massal (seret banyak file)</div>
       </div>
-      <div class="text-[11px] font-bold tracking-widest text-star mb-1.5">RONDE 1 · 10 SLOT ROTASI</div>
+      <div class="text-[11px] font-bold tracking-widest text-star mb-1.5">RONDE 1 · SOAL 1–10 (SOAL N SELALU DI RUANG PN)</div>
       <div class="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-10 gap-2">${ROUND1_SLOTS.map(slot).join('')}</div>
       <div class="text-[11px] font-bold tracking-widest text-iris mt-3 mb-1.5">RONDE 2 · 3 SLOT URAIAN</div>
       <div class="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-10 gap-2">${ESSAY_SLOTS.map(slot).join('')}</div>
@@ -509,6 +510,55 @@ up.addEventListener('drop', async (e) => {
 });
 // a missed drop must not navigate away from the dashboard
 ['dragover', 'drop'].forEach((ev) => window.addEventListener(ev, (e) => e.preventDefault()));
+
+
+// -------------------------------------------------------------- custom audio --
+watchCustomAudio(async (kind, payload) => {
+  S.audio[kind] = payload ? payload.meta : null;
+  await bells.setCustom(kind, payload);
+  if (S.unlocked) renderAudio();
+});
+function renderAudio() {
+  $('audioRows').innerHTML = BELL_KINDS.map((k) => {
+    const meta = S.audio[k], info = bells.customInfo(k), busy = S.audioBusy === k;
+    const status = meta
+      ? `<span class="text-aqua font-semibold">Kustom:</span> ${esc(meta.name)} · ${Math.round(meta.bytes / 1024)} KB${info ? ` · ${info.duration.toFixed(1)} dtk` : ' · memuat…'}`
+      : `<span class="text-ink-200">Bawaan (sintesis)</span> · ≈ ${DEFAULT_BELL_SECONDS[k]} dtk`;
+    return `<div class="rounded-xl bg-white/[.04] border border-white/10 p-3 flex flex-wrap items-center gap-3">
+      <div class="min-w-[14rem] flex-1"><div class="font-bold">${BELL_LABELS[k]}</div><div class="text-sm mt-0.5">${busy ? 'Mengunggah…' : status}</div></div>
+      <div class="flex flex-wrap gap-2">
+        <button class="btn btn-ghost !py-1.5 text-sm" data-aact="test" data-kind="${k}">▶ Tes</button>
+        <button class="btn btn-ghost !py-1.5 text-sm" data-aact="stop" data-kind="${k}">⏹ Stop</button>
+        <button class="btn btn-star !py-1.5 text-sm" data-aact="pick" data-kind="${k}" ${busy ? 'disabled' : ''}>⬆ Unggah audio</button>
+        <button class="btn btn-ghost !py-1.5 text-sm text-nova" data-aact="del" data-kind="${k}" ${meta ? '' : 'disabled'}>🗑 Pakai bawaan</button>
+      </div></div>`;
+  }).join('');
+}
+$('audioRows').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-aact]');
+  if (!b) return;
+  const kind = b.dataset.kind;
+  if (b.dataset.aact === 'test') { await bells.unlock(); bells.play(kind); }
+  else if (b.dataset.aact === 'stop') bells.stop();
+  else if (b.dataset.aact === 'pick') { S.audioKind = kind; $('audioPick').click(); }
+  else if (b.dataset.aact === 'del' && confirm(`Kembalikan "${BELL_LABELS[kind]}" ke bel bawaan di semua layar?`)) {
+    try { await deleteAudio(kind); toast('Kembali ke bel bawaan ✔', 'ok'); } catch (err) { toast(err.message, 'error'); }
+  }
+});
+$('audioPick').addEventListener('change', async (e) => {
+  const f = e.target.files[0], kind = S.audioKind;
+  e.target.value = '';
+  if (!f || !kind) return;
+  if (f.size > AUDIO_MAX_BYTES) return toast(`File ${Math.round(f.size / 1024)} KB terlalu besar (maks. ${AUDIO_MAX_BYTES / 1000000} MB).`, 'error');
+  try {   // make sure this browser can actually decode it before pushing it to every screen
+    const ctx = bells.ensure();
+    await ctx.decodeAudioData((await f.arrayBuffer()).slice(0));
+  } catch { return toast('File audio tidak dapat diputar di browser ini. Coba mp3 atau wav.', 'error'); }
+  S.audioBusy = kind; renderAudio();
+  try { await saveAudio(kind, f); toast('Audio tersimpan & dikirim ke semua layar ✔', 'ok'); }
+  catch (err) { toast('Gagal mengunggah: ' + err.message, 'error'); }
+  finally { S.audioBusy = null; renderAudio(); }
+});
 
 // -------------------------------------------------------------------- boot --
 $('chkAdminSound').checked = S.adminSound;

@@ -3,7 +3,7 @@
 // One page for all 12 rooms. Runs the whole event hands-free from Firestore state.
 // ============================================================================
 import {
-  subscribeLive, subscribeConfig, watchQuestionImages, startClockSync, writeHeartbeat, showConfigWarning,
+  subscribeLive, subscribeConfig, watchQuestionImages, startClockSync, writeHeartbeat, showConfigWarning, watchCustomAudio,
 } from './firebase-config.js';
 import {
   ROOM_IDS, ROUNDS, SUBJECTS, BASECAMPS, DEFAULT_CONFIG, FLOOR,
@@ -33,6 +33,7 @@ const S = {
   lastKey: '', lastPhaseKey: '',
   mute: ls.get(LS_MUTE) === '1',
   zoom: null,
+  fit: ls.get('cosmic_fit') === 'width', // device-local: 'width' = full panel width (tall images pan), default = whole question fits the panel
 };
 
 // -------------------------------------------------------------- audio / wake --
@@ -40,6 +41,7 @@ const bells = new BellBox();
 const isMuted = () => S.mute || !!S.live?.ifpMuted;
 const watchBells = createBellWatcher(bells, isMuted);
 document.addEventListener('pointerdown', () => bells.unlock(), { capture: true });
+watchCustomAudio((kind, payload) => { bells.setCustom(kind, payload); }); // optional uploaded bells (admin → Pengaturan)
 
 let wakeLock = null;
 async function acquireWakeLock() {
@@ -114,6 +116,10 @@ const TONES = {
 const chip = (txt, color = '#B9C2E4') =>
   `<span class="inline-block px-[1.3vw] py-[.7vh] rounded-full font-bold text-[clamp(.9rem,1.8vw,1.8rem)]" style="background:${color}22;color:${color};border:1px solid ${color}55">${txt}</span>`;
 const subjChip = (sid, extra = '') => chip(`${SUBJECTS[sid].label}${extra}`, SUBJECTS[sid].color);
+const chipS = (txt, color) =>
+  `<span class="inline-block px-[.8vw] py-[.25vh] rounded-full font-bold text-[clamp(.8rem,1.25vw,1.4rem)]" style="background:${color}22;color:${color};border:1px solid ${color}55">${txt}</span>`;
+const fitBtn = () =>
+  `<button data-act="fit" id="fitBtn" class="hidden ml-auto px-[1vw] min-h-[40px] rounded-xl bg-white/10 font-bold text-[clamp(.8rem,1.2vw,1.3rem)]">${S.fit ? '⤢ Muat layar' : '↔ Lebar penuh'}</button>`;
 
 const screen = ({ eyebrow = '', title = '', sub = '', body = '' }) => `
   <section class="h-full w-full flex flex-col items-center justify-center text-center px-[5vw] py-[2vh] gap-[2.2vh] fade-in overflow-auto">
@@ -136,10 +142,11 @@ const upcoming = (idx, n = 3) => {
   </div>`;
 };
 
-const zoomView = (src, alt) => `
-  <div data-zoom class="relative w-full h-full flex items-center justify-center overflow-hidden bg-ink-950/60">
-    <img src="${src}" alt="${esc(alt)}" draggable="false" class="max-w-full max-h-full object-contain bg-white select-none">
-    <button data-reset class="hidden absolute right-[2vw] bottom-[2vh] z-10 px-6 py-3 rounded-full bg-star text-ink-900 font-extrabold text-[clamp(1rem,1.8vw,1.8rem)] shadow-xl">Reset Zoom</button>
+const zoomView = (src, alt, fit = false) => `
+  <div data-zoom data-fit="${fit ? 1 : 0}" class="relative w-full h-full flex items-center justify-center overflow-hidden bg-ink-950">
+    <img src="${src}" alt="${esc(alt)}" draggable="false" class="select-none"
+         style="${fit ? 'width:100%;height:auto;max-width:none;max-height:none' : 'width:100%;height:100%;object-fit:contain'}">
+    <button data-reset class="hidden absolute right-[1.5vw] bottom-[1.5vh] z-10 px-6 py-3 rounded-full bg-star text-ink-900 font-extrabold text-[clamp(1rem,1.8vw,1.8rem)] shadow-xl">Reset Zoom</button>
   </div>`;
 const missing = (what) => `
   <div class="w-full h-full flex flex-col items-center justify-center text-center gap-3 text-ink-300">
@@ -219,17 +226,13 @@ function buildStage(status, phase) {
           sub: 'Silakan beristirahat, minum, dan tenangkan diri. Pengerjaan soal berlanjut di pos berikutnya.',
           body: subjChip(g.subject, ` · Grup ${g.side} beristirahat di ruang ini`) }) };
       }
-      const q = questionNo(g, r);
+      const q = questionNo(g, r); // fixed per room: P1 = Soal 1 ... P10 = Soal 10
       const src = imgData(g.subject, `r${q}`);
-      return { zoom: !!src, tone: 'none', html: `
-        <div class="h-full flex flex-col">
-          <div class="px-[2vw] py-[1vh] flex flex-wrap items-center gap-[1vw]">
-            ${subjChip(g.subject, ` · Grup ${g.side}`)}
-            <span class="font-extrabold text-[clamp(1.2rem,2.6vw,2.6rem)]">Soal ke-${q} dari 10</span>
-            <span class="ml-auto text-ink-300 font-semibold text-[clamp(.9rem,1.5vw,1.5rem)]">PENGERJAAN SOAL · ROTASI ${r}/${ROUNDS}</span>
-          </div>
-          <div class="flex-1 min-h-0">${src ? zoomView(src, `Soal ${q} ${SUBJECTS[g.subject].label}`) : missing(`Soal ${q}`)}</div>
-        </div>` };
+      return { compact: true, tone: 'none',
+        top: `${chipS(`${SUBJECTS[g.subject].label} · Grup ${g.side}`, SUBJECTS[g.subject].color)}
+              <span class="font-extrabold text-[clamp(1.1rem,2.3vw,2.5rem)] whitespace-nowrap">Soal ke-${q} dari 10</span>
+              <span class="text-ink-300 font-semibold text-[clamp(.7rem,1vw,1.1rem)] whitespace-nowrap">ROTASI ${r}/${ROUNDS}</span>${fitBtn()}`,
+        html: `<div class="h-full w-full">${src ? zoomView(src, `Soal ${q} ${SUBJECTS[g.subject].label}`, S.fit) : missing(`Soal ${q}`)}</div>` };
     }
     // ------------------------------------------------------------ PINDAH POS
     case 'PINDAH': {
@@ -273,29 +276,24 @@ function buildStage(status, phase) {
           sub: 'Ruangan Tidak Digunakan untuk Sesi Ini', body: upcoming(idx) }) };
       }
       const n = S.tab;
-      const tabs = [1, 2, 3].map((i) => `<button data-act="tab" data-n="${i}" class="min-h-[56px] px-[2.2vw] rounded-2xl font-extrabold text-[clamp(1.1rem,2vw,2rem)] ${!S.all && n === i ? 'bg-star text-ink-900' : 'bg-white/10'}">Soal ${i}</button>`).join('');
-      const allBtn = `<button data-act="all" class="min-h-[56px] px-[2.2vw] rounded-2xl font-extrabold text-[clamp(1.1rem,2vw,2rem)] ${S.all ? 'bg-aqua text-ink-900' : 'bg-white/10'}">Tampilkan Semua</button>`;
+      const tabCls = 'min-h-[44px] px-[1.6vw] rounded-xl font-extrabold text-[clamp(1rem,1.7vw,1.8rem)]';
+      const tabs = [1, 2, 3].map((i) => `<button data-act="tab" data-n="${i}" class="${tabCls} ${!S.all && n === i ? 'bg-star text-ink-900' : 'bg-white/10'}">Soal ${i}</button>`).join('');
+      const allBtn = `<button data-act="all" class="${tabCls} ${S.all ? 'bg-aqua text-ink-900' : 'bg-white/10'}">Tampilkan Semua</button>`;
       let content;
       if (S.all) {
-        content = `<div class="grid grid-cols-1 md:grid-cols-3 gap-[1vw] p-[1vw] h-full">${[1, 2, 3].map((i) => {
+        content = `<div class="grid grid-cols-1 md:grid-cols-3 gap-[.6vw] p-[.6vw] h-full">${[1, 2, 3].map((i) => {
           const s = imgData(bcSubj, `e${i}`);
-          return `<button data-act="tab" data-n="${i}" class="min-h-0 rounded-2xl overflow-hidden bg-ink-950/60 flex flex-col border border-white/10">
-            <div class="py-2 font-bold bg-white/10 text-[clamp(.9rem,1.5vw,1.5rem)]">Soal ${i} <span class="text-ink-300 font-medium">· ketuk untuk perbesar</span></div>
-            <div class="flex-1 min-h-0 flex items-center justify-center p-2">${s ? `<img src="${s}" draggable="false" class="max-w-full max-h-full object-contain bg-white">` : '<span class="text-ink-300">Belum tersedia</span>'}</div>
+          return `<button data-act="tab" data-n="${i}" class="min-h-0 rounded-xl overflow-hidden bg-ink-950 flex flex-col border border-white/10">
+            <div class="py-1 font-bold bg-white/10 text-[clamp(.8rem,1.3vw,1.4rem)]">Soal ${i} <span class="text-ink-300 font-medium">· ketuk untuk perbesar</span></div>
+            <div class="flex-1 min-h-0 flex items-center justify-center">${s ? `<img src="${s}" draggable="false" style="width:100%;height:100%;object-fit:contain" class="bg-white">` : '<span class="text-ink-300">Belum tersedia</span>'}</div>
           </button>`; }).join('')}</div>`;
       } else {
         const s = imgData(bcSubj, `e${n}`);
-        content = s ? zoomView(s, `Soal Uraian ${n} ${subj.label}`) : missing(`Soal Uraian ${n}`);
+        content = s ? zoomView(s, `Soal Uraian ${n} ${subj.label}`, S.fit) : missing(`Soal Uraian ${n}`);
       }
-      return { tone: 'none', zoom: !S.all && !!imgData(bcSubj, `e${n}`), html: `
-        <div class="h-full flex flex-col">
-          <div class="px-[2vw] py-[1vh] flex flex-wrap items-center gap-[1vw]">
-            ${subjChip(bcSubj, ' · Basecamp')}
-            <span class="font-extrabold text-[clamp(1rem,2vw,2rem)] mr-[1vw]">BABAK URAIAN</span>
-            ${tabs}${allBtn}
-          </div>
-          <div class="flex-1 min-h-0">${content}</div>
-        </div>` };
+      return { compact: true, tone: 'none',
+        top: `${chipS(`${subj.label} · Basecamp`, subj.color)}<span class="font-extrabold text-[clamp(.9rem,1.5vw,1.6rem)] mr-[.6vw] whitespace-nowrap">URAIAN</span>${tabs}${allBtn}${S.all ? '' : fitBtn()}`,
+        html: `<div class="h-full w-full">${content}</div>` };
     }
     // ------------------------------------------------------------ PENUTUPAN
     case 'PENUTUPAN': {
@@ -320,8 +318,21 @@ function render(status) {
   const view = buildStage(status, phase);
   stage.style.setProperty('--stage-bg', TONES[view.tone] || TONES.none);
   stage.innerHTML = view.html;
+  $('topChips').innerHTML = view.top || '';
+  document.body.classList.toggle('compact', !!view.compact);
   const vp = stage.querySelector('[data-zoom]');
-  if (vp) S.zoom = attachZoom(vp, vp.querySelector('img'));
+  if (vp) {
+    const img = vp.querySelector('img');
+    S.zoom = attachZoom(vp, img, { fit: vp.dataset.fit === '1' });
+    const fb = $('fitBtn');   // only offer "Lebar penuh" when the picture is taller than the panel
+    if (fb) {
+      const chk = () => {
+        const tall = img.naturalWidth && (img.naturalHeight / img.naturalWidth) > (vp.clientHeight / vp.clientWidth) * 1.05;
+        fb.classList.toggle('hidden', !(tall || S.fit));
+      };
+      if (img.complete) chk(); else img.addEventListener('load', chk, { once: true });
+    }
+  }
 
   const bc = BASECAMPS[S.room];
   $('roomId').textContent = S.room;
@@ -332,11 +343,12 @@ function render(status) {
 
 stageEvents();
 function stageEvents() {
-  $('stage').addEventListener('click', (e) => {
+  $('app').addEventListener('click', (e) => {
     const b = e.target.closest('[data-act]');
     if (!b) return;
     if (b.dataset.act === 'tab') { S.tab = +b.dataset.n; S.all = false; }
     if (b.dataset.act === 'all') S.all = !S.all;
+    if (b.dataset.act === 'fit') { S.fit = !S.fit; ls.set('cosmic_fit', S.fit ? 'width' : 'contain'); }
   });
 }
 
@@ -350,7 +362,7 @@ function frame() {
   if (S.room) {
     const phaseKey = `${status}:${S.live?.phaseIndex}`;
     if (phaseKey !== S.lastPhaseKey) { S.lastPhaseKey = phaseKey; S.tab = 1; S.all = false; }
-    const key = [S.room, phaseKey, S.tab, S.all, S.imgVer, S.cfgVer].join('|');
+    const key = [S.room, phaseKey, S.tab, S.all, S.fit, S.imgVer, S.cfgVer].join('|');
     if (key !== S.lastKey) { S.lastKey = key; render(status); }
 
     const phase = S.live && S.live.phaseIndex >= 0 && S.live.phaseIndex < S.phases.length ? S.phases[S.live.phaseIndex] : null;
@@ -432,7 +444,7 @@ function beat() {
   if (!S.room) return;
   writeHeartbeat(S.room, {
     phaseIndex: S.live?.phaseIndex ?? null, wakeLock: !!wakeLock, imgs: S.images.size,
-    muted: isMuted(), synced: S.synced, v: 1,
+    muted: isMuted(), synced: S.synced, customAudio: Object.keys(bells.custom).length, v: 2,
   }).catch(() => {});
 }
 setInterval(beat, 5000);

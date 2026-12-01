@@ -28,12 +28,16 @@ export const TRACK = ['P1', 'P2', 'P3', 'P4', 'P5', 'J1', 'P6', 'P7', 'P8', 'P9'
 export const ROOM_IDS = ['P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8', 'P9', 'P10', 'J1', 'J2'];
 export const ROUNDS = 12;
 
+/**
+ * Physical floors. J1 is on Lantai 3 next to Tangga Utara; J2 is on Lantai 2 next to Tangga Selatan.
+ * Track therefore reads: Lt.2 (P1-P5) --up via Tangga Utara--> J1 + Lt.3 (P6-P10) --down via Tangga Selatan--> J2 --> P1.
+ * Same convention everywhere (incl. basecamp moves): UP = Tangga Utara, DOWN = Tangga Selatan.
+ */
 export const FLOOR = {
-  J1: 2, P1: 2, P2: 2, P3: 2, P4: 2, P5: 2,
-  P6: 3, P7: 3, P8: 3, P9: 3, P10: 3, J2: 3,
+  P1: 2, P2: 2, P3: 2, P4: 2, P5: 2, J2: 2,
+  J1: 3, P6: 3, P7: 3, P8: 3, P9: 3, P10: 3,
 };
-/** Going UP (Lt.2 -> Lt.3) uses the south stairs (next to J1); DOWN uses the north stairs (next to J2). */
-export const STAIRS = { up: 'Tangga Selatan', down: 'Tangga Utara' };
+export const STAIRS = { up: 'Tangga Utara', down: 'Tangga Selatan' };
 export const REST_ROOMS = ['J1', 'J2'];
 export const isRestRoom = (room) => REST_ROOMS.includes(room);
 
@@ -77,12 +81,13 @@ export const prevRoom = (room) => TRACK[(trackIndex(room) + TRACK.length - 1) % 
 /** Room a group occupies during rotation r (1..12). */
 export const groupRoom = (group, r) => TRACK[(trackIndex(group.start) + r - 1) % TRACK.length];
 export const isRest = (group, r) => isRestRoom(groupRoom(group, r));
-/** Question number (1..10) the group works on in rotation r; null when resting. */
+/**
+ * Question number is FIXED PER ROOM: P1 always shows Soal 1, P2 Soal 2 ... P10 Soal 10 (every rotation).
+ * Null in J1/J2 (Sesi Jeda).
+ */
 export function questionNo(group, r) {
-  if (isRest(group, r)) return null;
-  let n = 0;
-  for (let i = 1; i <= r; i++) if (!isRest(group, i)) n++;
-  return n;
+  const room = groupRoom(group, r);
+  return isRestRoom(room) ? null : parseInt(room.slice(1), 10);
 }
 /** The (single) group inside `room` during rotation r. */
 export const occupant = (room, r) => GROUPS.find((g) => groupRoom(g, r) === room);
