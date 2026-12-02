@@ -209,9 +209,18 @@ function buildStatic() {
   if (staticBuilt) return; staticBuilt = true;
   $('durFields').innerHTML = DUR_FIELDS.map(([k, l]) => `<label class="block"><span class="text-xs font-bold text-ink-300">${l}</span><input data-dur="${k}" class="field mono mt-1" placeholder="mm:ss"></label>`).join('');
   $('durFields').addEventListener('input', updateDurTotal);
-  $('voiceLines').innerHTML = VOICE_FIELDS.map(([k, l]) => `<div class="flex flex-wrap items-center gap-2">
-      <span class="w-full sm:w-64 text-xs font-bold text-ink-300">${l}</span>
-      <input data-vl="${k}" class="field flex-1 min-w-[14rem]"><button class="btn btn-ghost !py-1.5 !px-3 text-sm" data-vtest="${k}">▶ Tes</button></div>`).join('');
+  const miniBtns = (key) => `<details class="w-full mt-1"><summary class="text-xs text-ink-300 cursor-pointer">Rekaman berbeda per putaran (opsional)</summary>
+      <div class="mt-1 grid grid-cols-2 sm:grid-cols-4 gap-1.5">${Array.from({ length: 12 }, (_, i) => i + 1).map((n) => `<div class="flex items-center gap-1 text-xs" data-vrow="v_${key}_${n}">
+        <span class="w-14 font-semibold">Putaran ${n}</span><button class="btn btn-ghost !py-0.5 !px-2" data-vup="v_${key}_${n}" title="Unggah">⬆</button><button class="btn btn-ghost !py-0.5 !px-2" data-vplay="v_${key}_${n}" title="Putar">▶</button><button class="btn btn-ghost !py-0.5 !px-2 text-nova" data-vdel="v_${key}_${n}" title="Hapus">🗑</button><span data-vstat="v_${key}_${n}" class="text-aqua"></span></div>`).join('')}</div></details>`;
+  $('voiceLines').innerHTML = VOICE_FIELDS.map(([k, l]) => `<div class="rounded-xl bg-white/[.04] border border-white/10 p-2.5">
+      <div class="flex flex-wrap items-center gap-2" data-vrow="v_${k}">
+        <span class="w-full sm:w-64 text-xs font-bold text-ink-300">${l}</span>
+        <input data-vl="${k}" class="field flex-1 min-w-[14rem]">
+        <button class="btn btn-ghost !py-1.5 !px-3 text-sm" data-vtest="${k}">▶ Tes</button>
+        <button class="btn btn-star !py-1.5 !px-3 text-sm" data-vup="v_${k}">⬆ Unggah suara</button>
+        <button class="btn btn-ghost !py-1.5 !px-3 text-sm text-nova" data-vdel="v_${k}">🗑</button>
+        <span data-vstat="v_${k}" class="w-full text-xs"></span></div>
+      ${/\{n\}/.test(l) ? miniBtns(k) : ''}</div>`).join('');
   refreshVoiceList();
   fillConfigForm(true);
 }
@@ -272,9 +281,31 @@ function refreshVoiceList() {
 announcer.synth?.addEventListener?.('voiceschanged', refreshVoiceList);
 $('voiceSel').addEventListener('change', (e) => announcer.setVoiceURI(e.target.value));
 $('voiceRate').addEventListener('input', (e) => { $('voiceRateVal').textContent = Number(e.target.value).toFixed(2); announcer.rate = parseFloat(e.target.value); });
+const voiceKindsFor = (key) => [`v_${key}_1`, `v_${key}`];
+function refreshVoiceFiles() {
+  document.querySelectorAll('[data-vstat]').forEach((el) => {
+    const k = el.dataset.vstat, m = S.audio[k], busy = S.audioBusy === k;
+    const info = bells.customInfo(k);
+    const top = !/_\d+$/.test(k);
+    el.innerHTML = busy ? 'Mengunggah…'
+      : m ? (top ? `<span class="text-aqua font-semibold">🎙 Rekaman:</span> ${esc(m.name)} · ${info ? info.duration.toFixed(1) + ' dtk' : 'memuat…'} <span class="text-ink-300">(dipakai menggantikan suara komputer)</span>` : '✔')
+      : (top ? '<span class="text-ink-300">Belum ada rekaman — memakai suara komputer dari teks di atas.</span>' : '');
+  });
+  document.querySelectorAll('[data-vdel]').forEach((b) => { b.disabled = !S.audio[b.dataset.vdel]; });
+}
 $('voiceLines').addEventListener('click', async (e) => {
-  const b = e.target.closest('[data-vtest]'); if (!b) return;
+  const up = e.target.closest('[data-vup]'), del = e.target.closest('[data-vdel]'), pl = e.target.closest('[data-vplay]'), b = e.target.closest('[data-vtest]');
+  if (up) { S.audioKind = up.dataset.vup; $('audioPick').click(); return; }
+  if (pl) { await bells.unlock(); bells.play(pl.dataset.vplay); return; }
+  if (del) {
+    if (!confirm('Hapus rekaman ini? Layar akan memakai suara komputer lagi.')) return;
+    try { await deleteAudio(del.dataset.vdel); toast('Rekaman dihapus ✔', 'ok'); } catch (err) { toast(err.message, 'error'); }
+    return;
+  }
+  if (!b) return;
   await bells.unlock();
+  const rec = voiceKindsFor(b.dataset.vtest).find((k) => bells.custom[k]);
+  if (rec) { bells.play(rec); return; }
   announcer.rate = parseFloat($('voiceRate').value) || announcer.rate;
   if (!announcer.speak(document.querySelector(`[data-vl="${b.dataset.vtest}"]`).value.replace(/\{n\}/g, '1'))) toast('Browser tidak dapat membacakan suara.', 'error');
 });
@@ -575,6 +606,7 @@ watchCustomAudio(async (kind, payload) => {
   S.audio[kind] = payload ? payload.meta : null;
   await bells.setCustom(kind, payload);
   if (S.unlocked) renderAudio();
+  refreshVoiceFiles();
 });
 function renderAudio() {
   $('audioRows').innerHTML = BELL_KINDS.map((k) => {
@@ -591,6 +623,7 @@ function renderAudio() {
         <button class="btn btn-ghost !py-1.5 text-sm text-nova" data-aact="del" data-kind="${k}" ${meta ? '' : 'disabled'}>🗑 Pakai bawaan</button>
       </div></div>`;
   }).join('');
+  refreshVoiceFiles();
 }
 $('audioRows').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-aact]');
@@ -607,13 +640,14 @@ $('audioPick').addEventListener('change', async (e) => {
   const f = e.target.files[0], kind = S.audioKind;
   e.target.value = '';
   if (!f || !kind) return;
+  const label = kind.startsWith('v_') ? 'Rekaman suara' : 'Audio';
   if (f.size > AUDIO_MAX_BYTES) return toast(`File ${Math.round(f.size / 1024)} KB terlalu besar (maks. ${AUDIO_MAX_BYTES / 1000000} MB).`, 'error');
   try {   // make sure this browser can actually decode it before pushing it to every screen
     const ctx = bells.ensure();
     await ctx.decodeAudioData((await f.arrayBuffer()).slice(0));
   } catch { return toast('File audio tidak dapat diputar di browser ini. Coba mp3 atau wav.', 'error'); }
   S.audioBusy = kind; renderAudio();
-  try { await saveAudio(kind, f); toast('Audio tersimpan & dikirim ke semua layar ✔', 'ok'); }
+  try { await saveAudio(kind, f); toast(label + ' tersimpan & dikirim ke semua layar ✔', 'ok'); }
   catch (err) { toast('Gagal mengunggah: ' + err.message, 'error'); }
   finally { S.audioBusy = null; renderAudio(); }
 });
