@@ -41,7 +41,7 @@ export const STAIRS = { up: 'Tangga Utara', down: 'Tangga Selatan' };
 export const REST_ROOMS = ['J1', 'J2'];
 export const isRestRoom = (room) => REST_ROOMS.includes(room);
 
-/** Basecamp room -> subject. Used in INTRO, PINDAH POS AWAL, TRANSISI, RONDE 2, PENUTUPAN. */
+/** Basecamp room -> subject. Used in INTRO, RONDE URAIAN, KEMBALI KE BASECAMP, PENUTUPAN (and as the start of PINDAH POS AWAL). */
 export const BASECAMPS = {
   P3: 'MTK_SD', P4: 'IPA_SD', P5: 'IPS_SD',
   P6: 'IPS_SMP', P7: 'IPA_SMP', P8: 'MTK_SMP',
@@ -121,11 +121,50 @@ export const DEFAULT_RULES = [
   'Selalu ikuti Tour Guide kelompokmu saat berpindah pos.',
   'Jaga ketenangan di koridor dan tangga — peserta lain sedang mengerjakan soal.',
 ];
+
+/** Order of the two big rounds (INTRO is always first, PENUTUPAN always last). */
+export const ORDERS = {
+  'isian-first': { label: 'Ronde Isian Singkat dulu → lalu Ronde Uraian', short: 'Isian Singkat → Uraian' },
+  'uraian-first': { label: 'Ronde Uraian dulu → lalu Ronde Isian Singkat', short: 'Uraian → Isian Singkat' },
+};
+
+/** Spoken announcements (Indonesian). {n} = putaran number. Editable in Admin → Pengaturan. */
+export const DEFAULT_VOICE_LINES = {
+  intro: 'Pengarahan dimulai. Silakan dengarkan arahan dari pengawas.',
+  pindahAwal: 'Pengarahan selesai. Saatnya pindah ke pos pertama.',
+  pindahAwalSetelahUraian: 'Ronde Uraian selesai. Saatnya pindah ke pos pertama.',
+  putaranMulai: 'Putaran {n} dimulai.',
+  putaranSelesai: 'Putaran {n} selesai. Saatnya pindah pos.',
+  isianSelesai: 'Putaran {n} selesai. Ronde Isian Singkat selesai. Silakan kembali ke basecamp.',
+  uraianMulai: 'Ronde Uraian dimulai.',
+  penutupanSetelahUraian: 'Ronde Uraian selesai. Silakan kumpulkan lembar jawaban kepada pengawas.',
+  penutupanSetelahIsian: 'Seluruh ronde telah selesai. Silakan kumpulkan lembar jawaban kepada pengawas.',
+  selesai: 'Acara selesai. Terima kasih atas partisipasi Anda.',
+  warn: 'Waktu tersisa tiga puluh detik.',
+};
+
 export const DEFAULT_CONFIG = {
   durations: { ...DEFAULT_DURATIONS },
   pin: '2026',
   briefingRules: [...DEFAULT_RULES],
+  order: 'isian-first',
+  voiceLines: { ...DEFAULT_VOICE_LINES },
+  voiceRate: 0.95,
 };
+/** Merge a (possibly partial / missing) Firestore config with defaults. Use everywhere the config is read. */
+export function normalizeConfig(cfg) {
+  const c = cfg || {};
+  const rate = Number(c.voiceRate);
+  return {
+    ...DEFAULT_CONFIG, ...c,
+    durations: { ...DEFAULT_DURATIONS, ...(c.durations || {}) },
+    briefingRules: Array.isArray(c.briefingRules) && c.briefingRules.length ? c.briefingRules : [...DEFAULT_RULES],
+    order: ORDERS[c.order] ? c.order : 'isian-first',
+    voiceLines: { ...DEFAULT_VOICE_LINES, ...(c.voiceLines || {}) },
+    voiceRate: Number.isFinite(rate) && rate >= 0.5 && rate <= 1.5 ? rate : 0.95,
+  };
+}
+
 export const DEFAULT_LIVE = {
   phaseIndex: -1,        // -1 = not started, phases.length = finished
   phaseEndTime: 0,       // server-time ms when the phase ends (only valid while running)
@@ -134,7 +173,8 @@ export const DEFAULT_LIVE = {
   frozenKind: null,      // 'pause' | 'freeze'
   remainingOnFreeze: 0,
   autoAdvance: true,
-  ifpMuted: false,
+  ifpMuted: false,       // mute bells on every IFP
+  voiceMuted: false,     // mute spoken announcements on every IFP
   seq: 0,
 };
 
@@ -143,36 +183,62 @@ export const PHASE_TITLES = {
   PINDAH_AWAL: 'PINDAH POS AWAL',
   SOAL: 'PENGERJAAN SOAL',
   PINDAH: 'PINDAH POS',
-  TRANSISI: 'TRANSISI RONDE 2',
-  URAIAN: 'RONDE 2: SOAL URAIAN',
+  TRANSISI: 'KEMBALI KE BASECAMP',
+  URAIAN: 'RONDE URAIAN',
   PENUTUPAN: 'PENUTUPAN',
 };
 
 /**
- * Flat list of every phase of the event, in order.
- * 2 + 12 (SOAL) + 11 (PINDAH; none after R12 - TRANSISI covers it) + 3 = 28 phases.
+ * Flat list of every phase of the event, in order. Always 28 phases:
+ *   INTRO
+ *   order 'isian-first' : PINDAH_AWAL, 12 x (SOAL, PINDAH*), TRANSISI, URAIAN
+ *   order 'uraian-first': URAIAN, PINDAH_AWAL, 12 x (SOAL, PINDAH*), TRANSISI
+ *   PENUTUPAN
+ * (*no PINDAH after the 12th putaran: TRANSISI is that walk back to the basecamp.)
+ * Each phase also carries prevType / nextType so screens can word their instructions.
  */
-export function buildPhases(durations = DEFAULT_DURATIONS) {
+export function buildPhases(durations = DEFAULT_DURATIONS, order = 'isian-first') {
   const d = { ...DEFAULT_DURATIONS, ...(durations || {}) };
   const list = [];
   const add = (p) => list.push({ ...p, index: list.length });
+  const uraian = () => add({ type: 'URAIAN', section: 'uraian', label: 'Ronde Uraian', duration: d.uraian });
+  const isian = () => {
+    add({ type: 'PINDAH_AWAL', section: 'isian', label: 'Pindah Pos Awal', duration: d.pindahAwal });
+    for (let r = 1; r <= ROUNDS; r++) {
+      add({ type: 'SOAL', section: 'isian', round: r, label: `Putaran ${r} · Pengerjaan Soal`, duration: d.soal });
+      if (r < ROUNDS) add({ type: 'PINDAH', section: 'isian', round: r, label: `Putaran ${r} · Pindah Pos`, duration: d.pindah });
+    }
+    add({ type: 'TRANSISI', section: 'isian', label: 'Kembali ke Basecamp', duration: d.transisi });
+  };
   add({ type: 'INTRO', section: 'intro', label: 'Intro / Pengarahan', duration: d.intro });
-  add({ type: 'PINDAH_AWAL', section: 'intro', label: 'Pindah Pos Awal', duration: d.pindahAwal });
-  for (let r = 1; r <= ROUNDS; r++) {
-    add({ type: 'SOAL', section: 'r1', round: r, label: `R${r} · Pengerjaan Soal`, duration: d.soal });
-    if (r < ROUNDS) add({ type: 'PINDAH', section: 'r1', round: r, label: `R${r} · Pindah Pos`, duration: d.pindah });
-  }
-  add({ type: 'TRANSISI', section: 'r2', label: 'Transisi Ronde 2', duration: d.transisi });
-  add({ type: 'URAIAN', section: 'r2', label: 'Ronde 2: Soal Uraian', duration: d.uraian });
+  if (order === 'uraian-first') { uraian(); isian(); } else { isian(); uraian(); }
   add({ type: 'PENUTUPAN', section: 'closing', label: 'Penutupan', duration: d.penutupan });
+  list.forEach((p, i) => { p.prevType = list[i - 1]?.type ?? null; p.nextType = list[i + 1]?.type ?? null; });
   return list;
 }
 
 export function phaseHeadline(phase) {
   if (!phase) return '';
-  if (phase.round) return `RONDE 1 · ROTASI ${phase.round}/${ROUNDS} · ${PHASE_TITLES[phase.type]}`;
-  if (phase.type === 'TRANSISI' || phase.type === 'URAIAN') return `RONDE 2 · ${PHASE_TITLES[phase.type]}`;
+  if (phase.round) return `ISIAN SINGKAT · PUTARAN ${phase.round}/${ROUNDS} · ${PHASE_TITLES[phase.type]}`;
   return PHASE_TITLES[phase.type];
+}
+
+/** Sentence announced after the bell that starts phase `idx` (idx >= phases.length = event finished). */
+export function voiceTextFor(phases, idx, lines = DEFAULT_VOICE_LINES) {
+  const L = { ...DEFAULT_VOICE_LINES, ...(lines || {}) };
+  const fmt = (t, n) => String(t).replace(/\{n\}/g, String(n));
+  if (idx >= phases.length) return L.selesai;
+  const ph = phases[idx];
+  switch (ph.type) {
+    case 'INTRO': return L.intro;
+    case 'PINDAH_AWAL': return ph.prevType === 'URAIAN' ? L.pindahAwalSetelahUraian : L.pindahAwal;
+    case 'SOAL': return fmt(L.putaranMulai, ph.round);
+    case 'PINDAH': return fmt(L.putaranSelesai, ph.round);
+    case 'TRANSISI': return fmt(L.isianSelesai, ROUNDS);
+    case 'URAIAN': return L.uraianMulai;
+    case 'PENUTUPAN': return ph.prevType === 'URAIAN' ? L.penutupanSetelahUraian : L.penutupanSetelahIsian;
+    default: return '';
+  }
 }
 
 /** Which groups should be shown "in" a room during a given phase (admin matrix). */
@@ -196,29 +262,30 @@ export function roomOccupants(room, phase) {
 /** What a Tour Guide must do with `group` during `phase` (idle/finished handled by the caller). */
 export function guideStep(group, phase) {
   const bc = basecampRoom(group.subject);
+  const toStart = () => ({ label: 'Pos awal (Putaran 1)', move: moveInfo(bc, group.start), q: questionNo(group, 1) });
   switch (phase.type) {
     case 'INTRO':
-      return { kind: 'gather', room: bc, next: { label: 'Pos awal (Rotasi 1)', move: moveInfo(bc, group.start), q: questionNo(group, 1) } };
+      return { kind: 'gather', room: bc, next: phase.nextType === 'URAIAN' ? { label: 'Ronde Uraian (tetap di Basecamp)' } : toStart() };
     case 'PINDAH_AWAL':
-      return { kind: 'move', room: bc, move: moveInfo(bc, group.start), next: { label: 'Rotasi 1', q: questionNo(group, 1) } };
+      return { kind: 'move', room: bc, move: moveInfo(bc, group.start), next: { label: 'Putaran 1', q: questionNo(group, 1) } };
     case 'SOAL': {
       const r = phase.round, room = groupRoom(group, r);
       const dest = r < ROUNDS ? groupRoom(group, r + 1) : bc;
       return {
         kind: isRestRoom(room) ? 'rest' : 'work', room, round: r, q: questionNo(group, r),
-        next: { label: r < ROUNDS ? `Rotasi ${r + 1}` : 'Basecamp (Ronde 2)', move: moveInfo(room, dest), q: r < ROUNDS ? questionNo(group, r + 1) : null },
+        next: { label: r < ROUNDS ? `Putaran ${r + 1}` : 'Kembali ke Basecamp', move: moveInfo(room, dest), q: r < ROUNDS ? questionNo(group, r + 1) : null },
       };
     }
     case 'PINDAH': {
       const r = phase.round, room = groupRoom(group, r);
-      return { kind: 'move', room, round: r, move: moveInfo(room, groupRoom(group, r + 1)), next: { label: `Rotasi ${r + 1}`, q: questionNo(group, r + 1) } };
+      return { kind: 'move', room, round: r, move: moveInfo(room, groupRoom(group, r + 1)), next: { label: `Putaran ${r + 1}`, q: questionNo(group, r + 1) } };
     }
     case 'TRANSISI': {
       const room = groupRoom(group, ROUNDS);
-      return { kind: 'move', room, move: moveInfo(room, bc), next: { label: 'Ronde 2: Soal Uraian' } };
+      return { kind: 'move', room, move: moveInfo(room, bc), next: { label: phase.nextType === 'URAIAN' ? 'Ronde Uraian' : 'Penutupan' } };
     }
     case 'URAIAN':
-      return { kind: 'stay', room: bc, next: { label: 'Penutupan' } };
+      return { kind: 'stay', room: bc, next: phase.nextType === 'PINDAH_AWAL' ? toStart() : { label: 'Penutupan' } };
     case 'PENUTUPAN':
     default:
       return { kind: 'stay', room: bc, next: null };

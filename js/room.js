@@ -6,12 +6,13 @@ import {
   subscribeLive, subscribeConfig, watchQuestionImages, startClockSync, writeHeartbeat, showConfigWarning, watchCustomAudio,
 } from './firebase-config.js';
 import {
-  ROOM_IDS, ROUNDS, SUBJECTS, BASECAMPS, DEFAULT_CONFIG, FLOOR,
+  ROOM_IDS, ROUNDS, SUBJECTS, BASECAMPS, DEFAULT_CONFIG, FLOOR, normalizeConfig,
   buildPhases, remainingMs, liveStatus, formatClock, serverNow, phaseHeadline,
   isBasecamp, isRestRoom, occupant, nextRoom, prevRoom, moveInfo, questionNo, basecampRoom,
   GROUPS, imageKey, groupRoom,
 } from './rotation-engine.js';
 import { BellBox, createBellWatcher } from './audio.js';
+import { Announcer } from './voice.js';
 import { attachZoom } from './zoom.js';
 
 const $ = (id) => document.getElementById(id);
@@ -25,11 +26,11 @@ const LS_ROOM = 'cosmic_room', LS_MUTE = 'cosmic_room_mute';
 
 const S = {
   room: ROOM_IDS.includes(ls.get(LS_ROOM)) ? ls.get(LS_ROOM) : null,
-  config: structuredClone(DEFAULT_CONFIG),
+  config: normalizeConfig(null),
   phases: buildPhases(),
   live: null, synced: false,
   images: new Map(), imgVer: 0, imgStamp: new Map(),
-  cfgVer: 0, tab: 1, all: false,
+  cfgVer: 0, timeronly: false,
   lastKey: '', lastPhaseKey: '',
   mute: ls.get(LS_MUTE) === '1',
   zoom: null,
@@ -39,7 +40,10 @@ const S = {
 // -------------------------------------------------------------- audio / wake --
 const bells = new BellBox();
 const isMuted = () => S.mute || !!S.live?.ifpMuted;
-const watchBells = createBellWatcher(bells, isMuted);
+const announcer = new Announcer();
+const isVoiceMuted = () => S.mute || !!S.live?.voiceMuted;
+// bell first, then the spoken announcement ("Putaran 1 dimulai." ...)
+const watchBells = createBellWatcher(bells, isMuted, { announcer, isVoiceMuted, getLines: () => S.config.voiceLines });
 document.addEventListener('pointerdown', () => bells.unlock(), { capture: true });
 watchCustomAudio((kind, payload) => { bells.setCustom(kind, payload); }); // optional uploaded bells (admin → Pengaturan)
 
@@ -61,12 +65,9 @@ startClockSync();
 
 subscribeConfig((cfg) => {
   if (cfg) {
-    S.config = {
-      ...DEFAULT_CONFIG, ...cfg,
-      durations: { ...DEFAULT_CONFIG.durations, ...(cfg.durations || {}) },
-      briefingRules: Array.isArray(cfg.briefingRules) && cfg.briefingRules.length ? cfg.briefingRules : DEFAULT_CONFIG.briefingRules,
-    };
-    S.phases = buildPhases(S.config.durations);
+    S.config = normalizeConfig(cfg);
+    S.phases = buildPhases(S.config.durations, S.config.order);
+    announcer.rate = S.config.voiceRate;
     S.cfgVer++;
   }
 });
@@ -81,6 +82,7 @@ watchQuestionImages((map) => {
   const cur = currentSubjectId();
   let relevant = S.images.size === 0;
   map.forEach((v, k) => {
+    if (/\/e\d+$/.test(k)) return; // old essay images are no longer shown on IFPs
     if (S.imgStamp.get(k) !== v.updatedAt) {
       S.imgStamp.set(k, v.updatedAt);
       if (cur && k.startsWith(cur + '/')) relevant = true;
@@ -101,7 +103,6 @@ function currentSubjectId() {
   if (!S.room || (st !== 'running' && st !== 'paused' && st !== 'frozen')) return null;
   const ph = S.phases[S.live.phaseIndex];
   if (ph.type === 'SOAL') return occupant(S.room, ph.round)?.subject || null;
-  if (ph.type === 'URAIAN') return BASECAMPS[S.room] || null;
   return null;
 }
 
@@ -213,7 +214,7 @@ function buildStage(status, phase) {
       const g = occupant(room, 1);
       return { tone: 'move', html: screen({
         eyebrow: 'PINDAH POS AWAL', title: 'BERSIAP MENERIMA GRUP',
-        sub: `Grup <b class="text-white">${g.label}</b> akan tiba di ruang <b class="text-white">${room}</b> untuk Rotasi 1.`,
+        sub: `Grup <b class="text-white">${g.label}</b> akan tiba di ruang <b class="text-white">${room}</b> untuk Putaran 1.`,
         body: upcoming(idx) }) };
     }
     // ----------------------------------------------------------- RONDE 1 SOAL
@@ -221,7 +222,7 @@ function buildStage(status, phase) {
       const r = phase.round, g = occupant(room, r);
       if (isRestRoom(room)) {
         return { tone: 'jeda', html: screen({
-          eyebrow: `RONDE 1 · ROTASI ${r}/${ROUNDS}`,
+          eyebrow: `ISIAN SINGKAT · PUTARAN ${r}/${ROUNDS}`,
           title: 'SESI JEDA',
           sub: 'Silakan beristirahat, minum, dan tenangkan diri. Pengerjaan soal berlanjut di pos berikutnya.',
           body: subjChip(g.subject, ` · Grup ${g.side} beristirahat di ruang ini`) }) };
@@ -231,7 +232,7 @@ function buildStage(status, phase) {
       return { compact: true, tone: 'none',
         top: `${chipS(`${SUBJECTS[g.subject].label} · Grup ${g.side}`, SUBJECTS[g.subject].color)}
               <span class="font-extrabold text-[clamp(1.1rem,2.3vw,2.5rem)] whitespace-nowrap">Soal ke-${q} dari 10</span>
-              <span class="text-ink-300 font-semibold text-[clamp(.7rem,1vw,1.1rem)] whitespace-nowrap">ROTASI ${r}/${ROUNDS}</span>${fitBtn()}`,
+              <span class="text-ink-300 font-semibold text-[clamp(.7rem,1vw,1.1rem)] whitespace-nowrap">PUTARAN ${r}/${ROUNDS}</span>${fitBtn()}`,
         html: `<div class="h-full w-full">${src ? zoomView(src, `Soal ${q} ${SUBJECTS[g.subject].label}`, S.fit) : missing(`Soal ${q}`)}</div>` };
     }
     // ------------------------------------------------------------ PINDAH POS
@@ -239,9 +240,9 @@ function buildStage(status, phase) {
       const r = phase.round, g = occupant(room, r), to = nextRoom(room), mi = moveInfo(room, to);
       const incoming = occupant(room, r + 1);
       const nq = questionNo(g, r + 1);
-      const toNote = isRestRoom(to) ? 'Pos Jeda — istirahat pada rotasi berikutnya' : `Soal berikutnya: ke-${nq} dari 10`;
+      const toNote = isRestRoom(to) ? 'Pos Jeda — istirahat pada putaran berikutnya' : `Soal berikutnya: ke-${nq} dari 10`;
       return { tone: 'move', html: screen({
-        eyebrow: `PINDAH POS · ROTASI ${r}/${ROUNDS} SELESAI`,
+        eyebrow: `PINDAH POS · PUTARAN ${r}/${ROUNDS} SELESAI`,
         title: 'PINDAH POS',
         sub: `Grup <b class="text-white">${g.label}</b> menuju ruang berikutnya:`,
         body: `
@@ -256,44 +257,38 @@ function buildStage(status, phase) {
     // ------------------------------------------------------------- TRANSISI
     case 'TRANSISI': {
       const g = occupant(room, ROUNDS), bc = basecampRoom(g.subject), mi = moveInfo(room, bc), sj = SUBJECTS[g.subject];
+      const purpose = phase.nextType === 'URAIAN' ? 'Ronde Uraian' : 'penutupan';
       if (bc === room) {
         return { tone: 'round2', html: screen({
-          eyebrow: 'TRANSISI RONDE 2', title: 'TETAP DI RUANGAN INI',
-          sub: `Ruang ini adalah Basecamp <b style="color:${sj.color}">${sj.label}</b>. Bersiap untuk Ronde 2: Soal Uraian.`,
+          eyebrow: 'RONDE ISIAN SINGKAT SELESAI', title: 'TETAP DI RUANGAN INI',
+          sub: `Ruang ini adalah Basecamp <b style="color:${sj.color}">${sj.label}</b>. Bersiap untuk ${purpose}.`,
           body: upcoming(idx, 2) }) };
       }
       return { tone: 'round2', html: screen({
-        eyebrow: `TRANSISI RONDE 2 · GRUP ${g.label.toUpperCase()}`,
+        eyebrow: `RONDE ISIAN SINGKAT SELESAI · GRUP ${g.label.toUpperCase()}`,
         title: `KEMBALI KE BASECAMP <span style="color:${sj.color}">${sj.label}</span>`,
-        sub: `Kembali ke Basecamp <b class="text-white">${sj.label} di Ruang ${bc} (Lantai ${FLOOR[bc]})</b> untuk Ronde 2.`,
+        sub: `Kembali ke Basecamp <b class="text-white">${sj.label} di Ruang ${bc} (Lantai ${FLOOR[bc]})</b> untuk ${purpose}.`,
         body: `<div class="font-extrabold leading-none text-[clamp(4rem,10vw,10rem)]" style="color:${sj.color}">${bc}</div>${stairBanner(mi)}` }) };
     }
     // --------------------------------------------------------------- URAIAN
     case 'URAIAN': {
       if (!subj) {
         return { tone: 'round2', html: screen({
-          eyebrow: 'BABAK URAIAN', title: 'RONDE 2 SEDANG BERLANGSUNG DI BASECAMP (P3–P8)',
+          eyebrow: 'RONDE URAIAN', title: 'RONDE URAIAN SEDANG BERLANGSUNG DI BASECAMP (P3–P8)',
           sub: 'Ruangan Tidak Digunakan untuk Sesi Ini', body: upcoming(idx) }) };
       }
-      const n = S.tab;
-      const tabCls = 'min-h-[44px] px-[1.6vw] rounded-xl font-extrabold text-[clamp(1rem,1.7vw,1.8rem)]';
-      const tabs = [1, 2, 3].map((i) => `<button data-act="tab" data-n="${i}" class="${tabCls} ${!S.all && n === i ? 'bg-star text-ink-900' : 'bg-white/10'}">Soal ${i}</button>`).join('');
-      const allBtn = `<button data-act="all" class="${tabCls} ${S.all ? 'bg-aqua text-ink-900' : 'bg-white/10'}">Tampilkan Semua</button>`;
-      let content;
-      if (S.all) {
-        content = `<div class="grid grid-cols-1 md:grid-cols-3 gap-[.6vw] p-[.6vw] h-full">${[1, 2, 3].map((i) => {
-          const s = imgData(bcSubj, `e${i}`);
-          return `<button data-act="tab" data-n="${i}" class="min-h-0 rounded-xl overflow-hidden bg-ink-950 flex flex-col border border-white/10">
-            <div class="py-1 font-bold bg-white/10 text-[clamp(.8rem,1.3vw,1.4rem)]">Soal ${i} <span class="text-ink-300 font-medium">· ketuk untuk perbesar</span></div>
-            <div class="flex-1 min-h-0 flex items-center justify-center">${s ? `<img src="${s}" draggable="false" style="width:100%;height:100%;object-fit:contain" class="bg-white">` : '<span class="text-ink-300">Belum tersedia</span>'}</div>
-          </button>`; }).join('')}</div>`;
-      } else {
-        const s = imgData(bcSubj, `e${n}`);
-        content = s ? zoomView(s, `Soal Uraian ${n} ${subj.label}`, S.fit) : missing(`Soal Uraian ${n}`);
-      }
-      return { compact: true, tone: 'none',
-        top: `${chipS(`${subj.label} · Basecamp`, subj.color)}<span class="font-extrabold text-[clamp(.9rem,1.5vw,1.6rem)] mr-[.6vw] whitespace-nowrap">URAIAN</span>${tabs}${allBtn}${S.all ? '' : fitBtn()}`,
-        html: `<div class="h-full w-full">${content}</div>` };
+      // Basecamps: NO questions on the IFP during Ronde Uraian - a giant timer only.
+      return { timeronly: true, tone: 'round2', html: `
+        <section class="h-full w-full relative flex flex-col items-center justify-center text-center fade-in">
+          <div class="absolute left-[2vw] top-[2vh] flex items-center gap-[1vw]">
+            <span class="font-extrabold leading-none px-[1vw] py-[.5vh] rounded-xl bg-star text-ink-900 text-[clamp(1.4rem,3vw,3rem)]">${room}</span>
+            ${chip(`Basecamp ${subj.label}`, subj.color)}
+          </div>
+          <div class="tracking-[.4em] font-bold text-[clamp(1.2rem,2.8vw,3rem)] text-ink-200">RONDE URAIAN</div>
+          <div id="bigTimer" class="mono font-extrabold leading-none" style="font-size:28vw">--:--</div>
+          <div id="bigLabel" class="tracking-[.3em] font-bold text-[clamp(1.5rem,3.5vw,4rem)] h-[1.3em]"></div>
+          <div class="absolute bottom-0 left-0 right-0 h-[1.4vh] bg-white/10"><div id="bigBar" class="h-full origin-left" style="transform:scaleX(0);background:#3DDBC0"></div></div>
+        </section>` };
     }
     // ------------------------------------------------------------ PENUTUPAN
     case 'PENUTUPAN': {
@@ -320,6 +315,8 @@ function render(status) {
   stage.innerHTML = view.html;
   $('topChips').innerHTML = view.top || '';
   document.body.classList.toggle('compact', !!view.compact);
+  document.body.classList.toggle('timeronly', !!view.timeronly);
+  S.timeronly = !!view.timeronly;
   const vp = stage.querySelector('[data-zoom]');
   if (vp) {
     const img = vp.querySelector('img');
@@ -346,8 +343,6 @@ function stageEvents() {
   $('app').addEventListener('click', (e) => {
     const b = e.target.closest('[data-act]');
     if (!b) return;
-    if (b.dataset.act === 'tab') { S.tab = +b.dataset.n; S.all = false; }
-    if (b.dataset.act === 'all') S.all = !S.all;
     if (b.dataset.act === 'fit') { S.fit = !S.fit; ls.set('cosmic_fit', S.fit ? 'width' : 'contain'); }
   });
 }
@@ -361,8 +356,8 @@ function frame() {
 
   if (S.room) {
     const phaseKey = `${status}:${S.live?.phaseIndex}`;
-    if (phaseKey !== S.lastPhaseKey) { S.lastPhaseKey = phaseKey; S.tab = 1; S.all = false; }
-    const key = [S.room, phaseKey, S.tab, S.all, S.fit, S.imgVer, S.cfgVer].join('|');
+    if (phaseKey !== S.lastPhaseKey) S.lastPhaseKey = phaseKey;
+    const key = [S.room, phaseKey, S.fit, S.imgVer, S.cfgVer].join('|');
     if (key !== S.lastKey) { S.lastKey = key; render(status); }
 
     const phase = S.live && S.live.phaseIndex >= 0 && S.live.phaseIndex < S.phases.length ? S.phases[S.live.phaseIndex] : null;
@@ -388,7 +383,17 @@ function frame() {
     }
     $('timer').classList.toggle('pulse-warn', status === 'running' && rem > 0 && rem <= 30000);
     $('bar').style.transform = `scaleX(${pct})`;
-    $('timeup').classList.toggle('hidden', !(status === 'running' && rem <= 0 && phase && (phase.type === 'SOAL' || phase.type === 'URAIAN')));
+    $('timeup').classList.toggle('hidden', S.timeronly || !(status === 'running' && rem <= 0 && phase && (phase.type === 'SOAL' || phase.type === 'URAIAN')));
+    if (S.timeronly) {           // Ronde Uraian: giant timer in the stage
+      const bt = $('bigTimer');
+      if (bt) {
+        if (bt.dataset.t !== txt) { bt.textContent = txt; bt.dataset.t = txt; bt.style.fontSize = Math.min(28, 90 / (txt.length * 0.62)) + 'vw'; }
+        if (bt.dataset.c !== color) { bt.style.color = color; $('bigLabel').style.color = color; $('bigBar').style.background = color === '#fff' ? '#3DDBC0' : color; bt.dataset.c = color; }
+        bt.classList.toggle('pulse-warn', status === 'running' && rem > 0 && rem <= 30000);
+        const bl = $('bigLabel'); if (bl.textContent !== label) bl.textContent = label;
+        $('bigBar').style.transform = `scaleX(${pct})`;
+      }
+    }
     $('freeze').classList.toggle('hidden', status !== 'frozen');
     $('paused').classList.toggle('hidden', status !== 'paused');
 
@@ -400,7 +405,8 @@ function frame() {
 // ------------------------------------------------------------------ chrome --
 function updateChrome() {
   $('muteBtn').textContent = isMuted() ? '🔇' : '🔊';
-  $('soundHint').classList.toggle('hidden', bells.ready || isMuted() || !S.room);
+  const needTap = !bells.ready || (navigator.userActivation && !navigator.userActivation.hasBeenActive);
+  $('soundHint').classList.toggle('hidden', !needTap || (isMuted() && isVoiceMuted()) || !S.room);
   $('netchip').classList.toggle('hidden', !S.room || (S.synced && navigator.onLine));
 }
 setInterval(updateChrome, 800);
@@ -444,7 +450,7 @@ function beat() {
   if (!S.room) return;
   writeHeartbeat(S.room, {
     phaseIndex: S.live?.phaseIndex ?? null, wakeLock: !!wakeLock, imgs: S.images.size,
-    muted: isMuted(), synced: S.synced, customAudio: Object.keys(bells.custom).length, v: 2,
+    muted: isMuted(), synced: S.synced, customAudio: Object.keys(bells.custom).length, idVoice: announcer.hasIndonesian, v: 3,
   }).catch(() => {});
 }
 setInterval(beat, 5000);

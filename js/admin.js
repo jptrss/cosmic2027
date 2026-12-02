@@ -9,11 +9,12 @@ import {
   watchCustomAudio, saveAudio, deleteAudio, AUDIO_MAX_BYTES,
 } from './firebase-config.js';
 import {
-  ROOM_IDS, SUBJECT_IDS, SUBJECTS, BASECAMPS, ROUND1_SLOTS, ESSAY_SLOTS, ALL_SLOTS, imageKey, DEFAULT_CONFIG, DEFAULT_LIVE,
+  ROOM_IDS, SUBJECT_IDS, SUBJECTS, BASECAMPS, ROUND1_SLOTS, imageKey, DEFAULT_CONFIG, DEFAULT_LIVE, normalizeConfig, ORDERS, DEFAULT_VOICE_LINES,
   buildPhases, remainingMs, liveStatus, formatClock, parseDuration, parseSignedSeconds, totalSeconds, serverNow, getServerOffset,
   phaseHeadline, roomOccupants, questionNo, nextRoom, basecampRoom, FLOOR, isRestRoom,
 } from './rotation-engine.js';
 import { BellBox, createBellWatcher, BELL_KINDS, BELL_LABELS, DEFAULT_BELL_SECONDS } from './audio.js';
+import { Announcer } from './voice.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -21,10 +22,10 @@ const ss = { get(k) { try { return sessionStorage.getItem(k); } catch { return n
 const ls = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
 
 const S = {
-  config: structuredClone(DEFAULT_CONFIG), configLoaded: false, configSynced: false, configExists: false, configError: null,
+  config: normalizeConfig(null), configLoaded: false, configSynced: false, configExists: false, configError: null,
   phases: buildPhases(), live: null, liveLoaded: false, synced: false,
   rooms: new Map(), images: new Map(), unlocked: false, tab: 'control',
-  adminSound: ls.get('cosmic_admin_sound') !== '0', busy: new Set(), pending: null, audio: {}, audioBusy: null, audioKind: null,
+  adminSound: ls.get('cosmic_admin_sound') !== '0', adminVoice: ls.get('cosmic_admin_voice') !== '0', busy: new Set(), pending: null, audio: {}, audioBusy: null, audioKind: null,
 };
 
 showConfigWarning();
@@ -42,7 +43,11 @@ function toast(msg, kind = 'info') {
 
 // -------------------------------------------------------------------- audio --
 const bells = new BellBox();
-const watchBells = createBellWatcher(bells, () => !S.adminSound);
+const announcer = new Announcer();
+// bell first, then the spoken announcement
+const watchBells = createBellWatcher(bells, () => !S.adminSound, {
+  announcer, isVoiceMuted: () => !S.adminVoice, getLines: () => S.config.voiceLines,
+});
 document.addEventListener('pointerdown', () => bells.unlock(), { capture: true });
 
 // ---------------------------------------------------------------- pin gate --
@@ -87,12 +92,9 @@ subscribeConfig((cfg, meta, _s, err) => {
   S.configLoaded = true; S.configExists = !!cfg; S.configError = null;
   if (meta && !meta.fromCache) S.configSynced = true;
   if (cfg) {
-    S.config = {
-      ...DEFAULT_CONFIG, ...cfg,
-      durations: { ...DEFAULT_CONFIG.durations, ...(cfg.durations || {}) },
-      briefingRules: Array.isArray(cfg.briefingRules) && cfg.briefingRules.length ? cfg.briefingRules : DEFAULT_CONFIG.briefingRules,
-    };
-    S.phases = buildPhases(S.config.durations);
+    S.config = normalizeConfig(cfg);
+    S.phases = buildPhases(S.config.durations, S.config.order);
+    announcer.rate = S.config.voiceRate;
   }
   updatePinGate();
   if (S.unlocked) { fillConfigForm(false); renderAll(); }
@@ -172,6 +174,7 @@ const actions = {
   }),
   auto: (on) => mutate(() => ({ autoAdvance: on })),
   ifpSound: (on) => mutate(() => ({ ifpMuted: !on })),
+  ifpVoice: (on) => mutate(() => ({ voiceMuted: !on })),
   reset: () => mutate(() => ({ phaseIndex: -1, phaseEndTime: 0, phaseDurationMs: 0, isFrozen: false, frozenKind: null, remainingOnFreeze: 0 })),
 };
 
@@ -192,14 +195,24 @@ setInterval(() => {
 
 // ---------------------------------------------------------------- static UI --
 const DUR_FIELDS = [
-  ['intro', 'Intro / Pengarahan'], ['pindahAwal', 'Pindah Pos Awal'], ['soal', 'Pengerjaan Soal (per rotasi)'],
-  ['pindah', 'Pindah Pos (per rotasi)'], ['transisi', 'Transisi Ronde 2'], ['uraian', 'Ronde 2: Soal Uraian'], ['penutupan', 'Penutupan'],
+  ['intro', 'Intro / Pengarahan'], ['pindahAwal', 'Pindah Pos Awal'], ['soal', 'Pengerjaan Soal (per putaran)'],
+  ['pindah', 'Pindah Pos (per putaran)'], ['transisi', 'Kembali ke Basecamp (setelah Isian Singkat)'], ['uraian', 'Ronde Uraian'], ['penutupan', 'Penutupan'],
+];
+const VOICE_FIELDS = [
+  ['intro', 'Intro dimulai'], ['pindahAwal', 'Pindah pos awal (setelah Intro)'], ['pindahAwalSetelahUraian', 'Pindah pos awal (setelah Ronde Uraian)'],
+  ['putaranMulai', 'Putaran dimulai — {n}'], ['putaranSelesai', 'Putaran selesai, pindah pos — {n}'], ['isianSelesai', 'Putaran terakhir selesai, kembali ke basecamp'],
+  ['uraianMulai', 'Ronde Uraian dimulai'], ['penutupanSetelahUraian', 'Penutupan (setelah Ronde Uraian)'], ['penutupanSetelahIsian', 'Penutupan (setelah Isian Singkat)'],
+  ['selesai', 'Acara selesai'], ['warn', 'Peringatan 30 detik'],
 ];
 let staticBuilt = false;
 function buildStatic() {
   if (staticBuilt) return; staticBuilt = true;
   $('durFields').innerHTML = DUR_FIELDS.map(([k, l]) => `<label class="block"><span class="text-xs font-bold text-ink-300">${l}</span><input data-dur="${k}" class="field mono mt-1" placeholder="mm:ss"></label>`).join('');
   $('durFields').addEventListener('input', updateDurTotal);
+  $('voiceLines').innerHTML = VOICE_FIELDS.map(([k, l]) => `<div class="flex flex-wrap items-center gap-2">
+      <span class="w-full sm:w-64 text-xs font-bold text-ink-300">${l}</span>
+      <input data-vl="${k}" class="field flex-1 min-w-[14rem]"><button class="btn btn-ghost !py-1.5 !px-3 text-sm" data-vtest="${k}">▶ Tes</button></div>`).join('');
+  refreshVoiceList();
   fillConfigForm(true);
 }
 function fillConfigForm(force) {
@@ -207,6 +220,9 @@ function fillConfigForm(force) {
   if (!force && document.activeElement && $('tab-config').contains(document.activeElement)) return; // don't clobber typing
   document.querySelectorAll('[data-dur]').forEach((i) => { i.value = formatClock(S.config.durations[i.dataset.dur] * 1000); });
   $('pinField').value = S.config.pin ?? '2026';
+  document.querySelectorAll('[name=order]').forEach((r) => { r.checked = r.value === S.config.order; });
+  document.querySelectorAll('[data-vl]').forEach((i) => { i.value = S.config.voiceLines[i.dataset.vl] ?? ''; });
+  $('voiceRate').value = S.config.voiceRate; $('voiceRateVal').textContent = Number(S.config.voiceRate).toFixed(2);
   $('rulesField').value = S.config.briefingRules.join('\n');
   updateDurTotal();
 }
@@ -223,14 +239,48 @@ function updateDurTotal() {
   const d = readDurations();
   $('durTotal').textContent = d ? `Total acara ≈ ${formatClock(totalSeconds(buildPhases(d)) * 1000)} (jam:menit:detik, ${buildPhases(d).length} fase)` : 'Ada durasi yang tidak valid (minimal 5 detik).';
 }
-$('btnSaveCfg').addEventListener('click', async () => {
+const isLive = () => ['running', 'paused', 'frozen'].includes(liveStatus(S.live, S.phases));
+async function saveConfig() {
   const durations = readDurations();
   if (!durations) return toast('Durasi tidak valid. Gunakan mm:ss.', 'error');
   const pin = $('pinField').value.trim();
   if (pin.length < 3) return toast('PIN minimal 3 karakter.', 'error');
-  const briefingRules = $('rulesField').value.split('\n').map((s) => s.trim()).filter(Boolean);
-  try { await setDoc(configRef(), { durations, pin, briefingRules, updatedAt: Date.now() }, { merge: true }); toast('Pengaturan tersimpan ✔', 'ok'); }
+  const briefingRules = $('rulesField').value.split('\n').map((x) => x.trim()).filter(Boolean);
+  const order = document.querySelector('[name=order]:checked')?.value || S.config.order;
+  if (order !== S.config.order && isLive()) return toast('Urutan ronde hanya bisa diubah sebelum acara dimulai (atau setelah Reset acara).', 'error');
+  const voiceLines = {};
+  document.querySelectorAll('[data-vl]').forEach((i) => { voiceLines[i.dataset.vl] = i.value.trim() || DEFAULT_VOICE_LINES[i.dataset.vl]; });
+  const voiceRate = parseFloat($('voiceRate').value) || 0.95;
+  try { await setDoc(configRef(), { durations, pin, briefingRules, order, voiceLines, voiceRate, updatedAt: Date.now() }, { merge: true }); toast('Pengaturan tersimpan ✔', 'ok'); }
   catch (e) { toast('Gagal menyimpan: ' + e.message, 'error'); }
+}
+document.querySelectorAll('[data-save]').forEach((b) => b.addEventListener('click', saveConfig));
+
+// ---- voice: device voice picker, rate, per-line test
+function refreshVoiceList() {
+  const sel = $('voiceSel'); if (!sel) return;
+  const ids = announcer.indonesianVoices(), others = announcer.voices.filter((v) => !ids.includes(v));
+  const opt = (v) => `<option value="${esc(v.voiceURI)}">${esc(v.name)} (${esc(v.lang)})${v.localService ? '' : ' · online'}</option>`;
+  sel.innerHTML = `<option value="">Otomatis (voice Indonesia terbaik)</option>${ids.length ? `<optgroup label="Indonesia">${ids.map(opt).join('')}</optgroup>` : ''}${others.length ? `<optgroup label="Bahasa lain">${others.map(opt).join('')}</optgroup>` : ''}`;
+  sel.value = announcer.voiceURI && announcer.voices.some((v) => v.voiceURI === announcer.voiceURI) ? announcer.voiceURI : '';
+  const st = $('voiceStatus');
+  if (!announcer.supported) { st.innerHTML = '<span class="text-nova font-semibold">Browser ini tidak mendukung suara (Web Speech). Pakai Chrome atau Edge.</span>'; return; }
+  st.innerHTML = ids.length
+    ? `<span class="text-aqua font-semibold">✔ ${ids.length} voice Indonesia terdeteksi di perangkat ini.</span>`
+    : '<span class="text-star font-semibold">⚠ Tidak ada voice Indonesia di perangkat ini</span> — suara akan terdengar beraksen asing. Windows: Settings → Time &amp; language → Speech → Add voices → Indonesian. Android: Google Text-to-speech → Install voice data → Indonesia. Kolom “Matriks Ruangan” menandai IFP yang belum punya voice Indonesia.';
+}
+announcer.synth?.addEventListener?.('voiceschanged', refreshVoiceList);
+$('voiceSel').addEventListener('change', (e) => announcer.setVoiceURI(e.target.value));
+$('voiceRate').addEventListener('input', (e) => { $('voiceRateVal').textContent = Number(e.target.value).toFixed(2); announcer.rate = parseFloat(e.target.value); });
+$('voiceLines').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-vtest]'); if (!b) return;
+  await bells.unlock();
+  announcer.rate = parseFloat($('voiceRate').value) || announcer.rate;
+  if (!announcer.speak(document.querySelector(`[data-vl="${b.dataset.vtest}"]`).value.replace(/\{n\}/g, '1'))) toast('Browser tidak dapat membacakan suara.', 'error');
+});
+$('btnVoiceDefaults').addEventListener('click', () => {
+  document.querySelectorAll('[data-vl]').forEach((i) => { i.value = DEFAULT_VOICE_LINES[i.dataset.vl]; });
+  $('voiceRate').value = 0.95; $('voiceRateVal').textContent = '0.95';
 });
 $('btnDefaults').addEventListener('click', () => {
   document.querySelectorAll('[data-dur]').forEach((i) => { i.value = formatClock(DEFAULT_CONFIG.durations[i.dataset.dur] * 1000); });
@@ -242,6 +292,7 @@ document.querySelectorAll('.tab-btn').forEach((b) => b.addEventListener('click',
   document.querySelectorAll('.tab-btn').forEach((x) => x.setAttribute('aria-selected', String(x === b)));
   ['control', 'soal', 'config'].forEach((t) => $('tab-' + t).classList.toggle('hidden', t !== S.tab));
   if (S.tab === 'soal') renderUploader();
+  if (S.tab === 'config') refreshVoiceList();
 }));
 
 // ------------------------------------------------------------ control wiring --
@@ -253,6 +304,8 @@ $('btnFreeze').onclick = actions.freeze;
 $('chkAuto').onchange = (e) => actions.auto(e.target.checked);
 $('chkIfpSound').onchange = (e) => actions.ifpSound(e.target.checked);
 $('chkAdminSound').onchange = (e) => { S.adminSound = e.target.checked; ls.set('cosmic_admin_sound', S.adminSound ? '1' : '0'); };
+$('chkIfpVoice').onchange = (e) => actions.ifpVoice(e.target.checked);
+$('chkAdminVoice').onchange = (e) => { S.adminVoice = e.target.checked; ls.set('cosmic_admin_voice', S.adminVoice ? '1' : '0'); if (!S.adminVoice) announcer.cancel(); };
 document.querySelectorAll('[data-adj]').forEach((b) => b.addEventListener('click', () => actions.adjust(+b.dataset.adj)));
 $('btnAdj').onclick = () => {
   const v = parseSignedSeconds($('adjInput').value);
@@ -283,7 +336,7 @@ function renderAll() {
 
   const [pt, pc] = PILL[st];
   $('stPill').textContent = pt; $('stPill').className = `px-3 py-1 rounded-full text-xs font-extrabold tracking-widest ${pc}`;
-  $('stSection').textContent = st === 'idle' ? 'SIAP' : st === 'finished' ? 'ACARA' : phase.section === 'r1' ? `RONDE 1 · ISIAN SINGKAT · FASE ${idx + 1}/${S.phases.length}` : `FASE ${idx + 1}/${S.phases.length}`;
+  $('stSection').textContent = st === 'idle' ? 'SIAP' : st === 'finished' ? 'ACARA' : phase.section === 'isian' ? `ISIAN SINGKAT · FASE ${idx + 1}/${S.phases.length}` : `FASE ${idx + 1}/${S.phases.length}`;
   $('stTitle').textContent = st === 'idle' ? 'Belum dimulai' : st === 'finished' ? 'Acara selesai 🎉' : phaseHeadline(phase);
   const nx = S.phases[idx + 1];
   $('stNext').innerHTML = st === 'idle' ? `Fase pertama: <b class="text-white">${esc(S.phases[0].label)}</b> (${formatClock(S.phases[0].duration * 1000)})`
@@ -300,6 +353,13 @@ function renderAll() {
   document.querySelectorAll('[data-adj],#btnAdj').forEach((b) => { b.disabled = !(st === 'running' || st === 'paused' || st === 'frozen'); });
   $('chkAuto').checked = !!live.autoAdvance;
   $('chkIfpSound').checked = !live.ifpMuted;
+  $('chkIfpVoice').checked = !live.voiceMuted;
+  const lockOrder = isLive();
+  document.querySelectorAll('[name=order]').forEach((r) => { r.disabled = lockOrder; });
+  $('orderNote').innerHTML = lockOrder
+    ? '<span class="text-star font-semibold">🔒 Acara sedang berjalan — urutan ronde terkunci.</span> Gunakan “Reset acara” (tab Kontrol) bila perlu mengubahnya.'
+    : `<span class="text-ink-200">Urutan aktif: <b class="text-white">${ORDERS[S.config.order].short}</b>. Simpan pengaturan agar berlaku di semua layar.</span>`;
+  $('stripLegend').textContent = `Urutan: Intro → ${S.config.order === 'uraian-first' ? 'Ronde Uraian → Ronde Isian Singkat (12 putaran)' : 'Ronde Isian Singkat (12 putaran) → Ronde Uraian'} → Penutupan`;
 
   const sel = $('jumpSel');
   if (sel.options.length !== S.phases.length || sel.dataset.sig !== S.phases.map((p) => p.label).join('|')) {
@@ -309,11 +369,11 @@ function renderAll() {
   if (document.activeElement !== sel && idx >= 0 && idx < S.phases.length) sel.value = String(idx);
 
   // progress strip (segments proportional to duration)
-  const key = `${idx}|${S.phases.length}|${totalSeconds(S.phases)}`;
+  const key = `${idx}|${S.phases.length}|${totalSeconds(S.phases)}|${S.config.order}`;
   if (key !== stripKey) {
     stripKey = key;
     $('strip').innerHTML = S.phases.map((p, i) => {
-      const cls = i < idx ? 'bg-aqua/50' : i === idx ? 'bg-star' : (p.type === 'SOAL' ? 'bg-white/20' : 'bg-white/10');
+      const cls = i < idx ? 'bg-aqua/50' : i === idx ? 'bg-star' : (p.type === 'URAIAN' ? 'bg-iris/45' : p.type === 'SOAL' ? 'bg-white/20' : 'bg-white/10');
       return `<button data-i="${i}" title="${i + 1}. ${esc(p.label)} (${formatClock(p.duration * 1000)})" class="${cls} rounded-[3px] hover:bg-white/40 transition" style="flex:${p.duration} 1 0;min-width:3px"></button>`;
     }).join('');
   }
@@ -365,9 +425,9 @@ function renderMatrix() {
       else if (phase.type === 'PINDAH') extra = ` → ${nextRoom(id)}`;
       else if (phase.type === 'TRANSISI') extra = ` → ${basecampRoom(g.subject)}`;
       return `<div class="flex items-center gap-1.5 text-sm font-semibold"><i class="w-2 h-2 rounded-full inline-block" style="background:${SUBJECTS[g.subject].color}"></i>${g.label}<span class="text-ink-300 font-medium">${extra}</span></div>`;
-    }).join('') || `<div class="text-sm text-ink-300">${phase ? (bc || phase.section === 'r1' ? '—' : 'Tidak digunakan') : '—'}</div>`;
+    }).join('') || `<div class="text-sm text-ink-300">${phase ? (bc || phase.section === 'isian' ? '—' : 'Tidak digunakan') : '—'}</div>`;
     const meta = !hb || !hb.lastSeenMs ? 'Belum pernah terhubung'
-      : `${isOn ? 'terakhir' : 'putus'} ${Math.max(0, Math.round(age / 1000))}d lalu${hb.imgs != null ? ` · ${hb.imgs} gambar` : ''}${hb.muted ? ' · 🔇' : ''}${hb.wakeLock === false ? ' · ⚠ wake-lock' : ''}`;
+      : `${isOn ? 'terakhir' : 'putus'} ${Math.max(0, Math.round(age / 1000))}d lalu${hb.imgs != null ? ` · ${hb.imgs} gambar` : ''}${hb.muted ? ' · 🔇' : ''}${hb.wakeLock === false ? ' · ⚠ wake-lock' : ''}${hb.idVoice === false ? ' · ⚠ tanpa voice Indonesia' : ''}`;
     return `<div class="glass p-3.5 ${hb && hb.lastSeenMs && !isOn ? 'ring-1 ring-nova/60' : ''}">
       <div class="flex items-center justify-between"><div class="text-2xl font-extrabold">${id}</div><div class="flex items-center gap-2 text-[11px] text-ink-300 font-semibold">Lt.${FLOOR[id]}<i class="w-3 h-3 rounded-full ${dot}"></i></div></div>
       <div class="mt-1">${badge}</div>
@@ -387,7 +447,7 @@ const slotLabel = (s) => s[0] === 'r' ? `Soal ${s.slice(1)} (ruang P${s.slice(1)
 function renderUploader() {
   $('uploader').innerHTML = SUBJECT_IDS.map((sid) => {
     const sj = SUBJECTS[sid];
-    const filled = ALL_SLOTS.filter((s) => S.images.has(imageKey(sid, s))).length;
+    const filled = ROUND1_SLOTS.filter((s) => S.images.has(imageKey(sid, s))).length;
     const slot = (s) => {
       const k = imageKey(sid, s), img = S.images.get(k), busy = S.busy.has(k);
       return `<div data-slot="${s}" data-subject="${sid}" class="slot relative aspect-[4/3] rounded-xl border ${img ? 'border-white/15' : 'border-dashed border-white/25'} bg-white/[.03] overflow-hidden cursor-pointer group transition">
@@ -403,13 +463,11 @@ function renderUploader() {
       <div class="flex flex-wrap items-center gap-3 mb-3">
         <span class="w-3 h-3 rounded-full" style="background:${sj.color}"></span>
         <h3 class="text-lg font-extrabold">${sj.label}</h3>
-        <span class="text-sm ${filled === 13 ? 'text-aqua' : 'text-ink-300'} font-semibold">${filled}/13 slot terisi</span>
+        <span class="text-sm ${filled === 10 ? 'text-aqua' : 'text-ink-300'} font-semibold">${filled}/10 soal terisi</span>
         <div data-bulk="${sid}" class="ml-auto px-4 py-2 rounded-xl border border-dashed border-white/25 text-sm text-ink-200 cursor-pointer hover:bg-white/5">⇪ Unggah massal (seret banyak file)</div>
       </div>
       <div class="text-[11px] font-bold tracking-widest text-star mb-1.5">RONDE 1 · SOAL 1–10 (SOAL N SELALU DI RUANG PN)</div>
       <div class="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-10 gap-2">${ROUND1_SLOTS.map(slot).join('')}</div>
-      <div class="text-[11px] font-bold tracking-widest text-iris mt-3 mb-1.5">RONDE 2 · 3 SLOT URAIAN</div>
-      <div class="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-10 gap-2">${ESSAY_SLOTS.map(slot).join('')}</div>
     </div>`;
   }).join('');
 }
@@ -467,7 +525,7 @@ async function uploadMany(subject, slots, files) {
   if (ok) toast(`${ok} gambar tersimpan ✔`, 'ok');
   if (files.length > slots.length) toast(`${files.length - slots.length} file diabaikan (slot kosong tidak cukup).`, 'error');
 }
-const emptySlots = (sid) => ALL_SLOTS.filter((s) => !S.images.has(imageKey(sid, s)));
+const emptySlots = (sid) => ROUND1_SLOTS.filter((s) => !S.images.has(imageKey(sid, s)));
 const sortFiles = (files) => [...files].filter((f) => f.type.startsWith('image/')).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
 
 const up = $('uploader');
@@ -562,4 +620,5 @@ $('audioPick').addEventListener('change', async (e) => {
 
 // -------------------------------------------------------------------- boot --
 $('chkAdminSound').checked = S.adminSound;
+$('chkAdminVoice').checked = S.adminVoice;
 setTimeout(() => { if (!S.configLoaded && !S.configError) { S.configError = new Error('timeout'); updatePinGate(); } }, 12000);

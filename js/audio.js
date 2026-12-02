@@ -5,6 +5,8 @@
 // Plus a watcher that decides WHEN to ring.
 // ============================================================================
 
+import { voiceTextFor, DEFAULT_VOICE_LINES } from './rotation-engine.js';
+
 /** Approximate length (seconds) of the built-in synthesised bells. */
 export const DEFAULT_BELL_SECONDS = { start: 6, move: 9, warn: 3.5 };
 export const BELL_KINDS = ['start', 'move', 'warn'];
@@ -57,6 +59,8 @@ export class BellBox {
       return false;
     }
   }
+  /** Seconds the bell of this kind lasts (uploaded file, else the synthesised default). */
+  lengthOf(kind) { return this.custom[kind] ? this.custom[kind].duration : DEFAULT_BELL_SECONDS[kind] || 0; }
   customInfo(kind) { const b = this.custom[kind]; return b ? { duration: b.duration } : null; }
   stop() { try { this.active?.stop(); } catch {} this.active = null; }
 
@@ -125,24 +129,42 @@ const BELL_FOR = {
 
 /**
  * Returns tick(live, phases, remainingMs). Call it every frame.
- *  - rings 'start' / 'move' when the phase index changes (never on first load)
- *  - rings 'warn' once when SOAL / URAIAN crosses below 30 seconds
+ *  - rings 'start' / 'move' when the phase index changes (never on first load), then — once the bell
+ *    has finished — speaks the matching announcement ("Putaran 3 dimulai." ...)
+ *  - rings 'warn' once when SOAL / URAIAN crosses below 30 seconds, then speaks the warning line
+ *
+ * opts: { announcer, isVoiceMuted(): bool, getLines(): voiceLines }
  */
-export function createBellWatcher(bells, isMuted) {
-  let lastIdx = null, prevRem = Infinity;
+export function createBellWatcher(bells, isMuted, opts = {}) {
+  const { announcer = null, isVoiceMuted = () => true, getLines = () => ({}) } = opts;
+  let lastIdx = null, prevRem = Infinity, voiceTimer = null;
+
+  function ring(kind, text) {
+    clearTimeout(voiceTimer);
+    announcer?.cancel();
+    const bellOn = !isMuted();
+    const played = bellOn && bells.play(kind);
+    if (!text || !announcer || isVoiceMuted()) return;
+    const wait = played ? (bells.lengthOf(kind) + 0.4) * 1000 : 0;   // voice comes AFTER the bell
+    voiceTimer = setTimeout(() => { if (!isVoiceMuted()) announcer.speak(text); }, wait);
+  }
+
   return function tick(live, phases, rem) {
     if (!live) return;
     const idx = live.phaseIndex;
     if (lastIdx === null) { lastIdx = idx; prevRem = rem; return; }
     if (idx !== lastIdx) {
       lastIdx = idx; prevRem = Infinity;
-      if (idx >= 0 && !isMuted()) bells.play(idx >= phases.length ? 'move' : BELL_FOR[phases[idx].type]);
+      if (idx >= 0) {
+        const kind = idx >= phases.length ? 'move' : BELL_FOR[phases[idx].type];
+        ring(kind, voiceTextFor(phases, idx, getLines()));
+      } else { clearTimeout(voiceTimer); announcer?.cancel(); }
       return;
     }
     const phase = phases[idx];
     if (phase && (phase.type === 'SOAL' || phase.type === 'URAIAN') && phase.duration >= 60 &&
-        !live.isFrozen && prevRem > 30000 && rem <= 30000 && rem > 0 && !isMuted()) {
-      bells.play('warn');
+        !live.isFrozen && prevRem > 30000 && rem <= 30000 && rem > 0) {
+      ring('warn', ({ ...DEFAULT_VOICE_LINES, ...getLines() }).warn);
     }
     prevRem = rem;
   };

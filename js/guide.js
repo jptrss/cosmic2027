@@ -3,7 +3,7 @@
 // ============================================================================
 import { subscribeLive, subscribeConfig, startClockSync, showConfigWarning } from './firebase-config.js';
 import {
-  GROUPS, SUBJECTS, ROUNDS, DEFAULT_CONFIG, FLOOR, groupById, groupRoom, isRest, questionNo, basecampRoom,
+  GROUPS, SUBJECTS, ROUNDS, normalizeConfig, FLOOR, groupById, groupRoom, isRest, questionNo, basecampRoom,
   buildPhases, liveStatus, remainingMs, formatClock, serverNow, phaseHeadline, guideStep, moveInfo, roomLong,
 } from './rotation-engine.js';
 
@@ -16,7 +16,7 @@ const S = { group: groupById(lsGet()) || null, phases: buildPhases(), live: null
 
 showConfigWarning();
 startClockSync();
-subscribeConfig((cfg) => { if (cfg) S.phases = buildPhases({ ...DEFAULT_CONFIG.durations, ...(cfg.durations || {}) }); S.lastKey = ''; });
+subscribeConfig((cfg) => { if (cfg) { const c = normalizeConfig(cfg); S.phases = buildPhases(c.durations, c.order); } S.lastKey = ''; });
 subscribeLive((live, meta) => { S.live = live; if (meta && !meta.fromCache) S.synced = true; });
 
 // ------------------------------------------------------------------ picker --
@@ -57,7 +57,7 @@ function renderCards(status, phase) {
   if (status === 'idle') {
     $('nowCard').innerHTML = label('SEKARANG') + `<div class="font-bold text-lg">Menunggu acara dimulai</div><div class="text-ink-200 mt-1">Kumpulkan grup di Basecamp.</div>` + `<div class="mt-3">${roomBig(bc, c)}</div>`;
     const mi = moveInfo(bc, g.start);
-    $('nextCard').innerHTML = label('BERIKUTNYA — POS AWAL (ROTASI 1)', '#FFB84D') + roomBig(g.start, '#fff') + stair(mi);
+    $('nextCard').innerHTML = label('BERIKUTNYA — POS AWAL (PUTARAN 1)', '#FFB84D') + roomBig(g.start, '#fff') + stair(mi);
     return;
   }
   if (status === 'finished') {
@@ -73,26 +73,26 @@ function renderCards(status, phase) {
       $('nowCard').innerHTML = label('SEKARANG') + `<div class="font-bold text-lg">Kumpulkan grup di Basecamp</div><div class="mt-3">${roomBig(st.room, c)}</div><div class="mt-2 text-sm text-ink-200">Peserta mendengarkan pengarahan.</div>`;
       break;
     case 'work':
-      $('nowCard').innerHTML = label('SEKARANG — PESERTA MENGERJAKAN SOAL') + roomBig(st.room, c) + `<div class="mt-3 inline-block px-3 py-1.5 rounded-lg bg-white/10 font-bold">Soal ke-${st.q} dari 10 · Rotasi ${st.round}/${ROUNDS}</div>`;
+      $('nowCard').innerHTML = label('SEKARANG — PESERTA MENGERJAKAN SOAL') + roomBig(st.room, c) + `<div class="mt-3 inline-block px-3 py-1.5 rounded-lg bg-white/10 font-bold">Soal ke-${st.q} dari 10 · Putaran ${st.round}/${ROUNDS}</div>`;
       break;
     case 'rest':
-      $('nowCard').innerHTML = label('SEKARANG — SESI JEDA', '#3DDBC0') + roomBig(st.room, '#3DDBC0') + `<div class="mt-3 text-ink-200">Grup beristirahat. Pastikan semua minum &amp; tenang. Rotasi ${st.round}/${ROUNDS}.</div>`;
+      $('nowCard').innerHTML = label('SEKARANG — SESI JEDA', '#3DDBC0') + roomBig(st.room, '#3DDBC0') + `<div class="mt-3 text-ink-200">Grup beristirahat. Pastikan semua minum &amp; tenang. Putaran ${st.round}/${ROUNDS}.</div>`;
       break;
     case 'move':
       $('nowCard').innerHTML = label('ANTAR GRUP SEKARANG →', '#FFB84D') + `<div class="font-bold text-ink-200">Dari ${st.room}</div><div class="mt-1">${roomBig(st.move.to, '#FFB84D')}</div>` + stair(st.move);
       break;
     case 'stay':
-      $('nowCard').innerHTML = label('SEKARANG') + `<div class="font-bold text-lg">${phase.type === 'PENUTUPAN' ? 'Pastikan lembar jawaban dikumpulkan' : 'Grup mengerjakan Ronde 2 di Basecamp'}</div><div class="mt-3">${roomBig(st.room, c)}</div>`;
+      $('nowCard').innerHTML = label('SEKARANG') + `<div class="font-bold text-lg">${phase.type === 'PENUTUPAN' ? 'Pastikan lembar jawaban dikumpulkan' : 'Grup mengerjakan Ronde Uraian di Basecamp'}</div><div class="mt-3">${roomBig(st.room, c)}</div>`;
       break;
   }
 
   if (!nxt) { $('nextCard').innerHTML = label('BERIKUTNYA') + `<div class="text-ink-200">Acara selesai setelah fase ini.</div>`; return; }
-  const isRotation = /Rotasi/.test(nxt.label);
+  const isRotation = /Putaran/.test(nxt.label);
   const q = nxt.q ? ` · Soal ke-${nxt.q}` : (isRotation && nxt.q === null ? ' · Sesi Jeda' : '');
   if (nxt.move) {
     $('nextCard').innerHTML = label(`BERIKUTNYA — ${nxt.label.toUpperCase()}${q.toUpperCase()}`, '#FFB84D') + roomBig(nxt.move.to, '#fff') + stair(nxt.move);
   } else {
-    $('nextCard').innerHTML = label('BERIKUTNYA') + `<div class="font-bold">${nxt.label}${q}</div>` + (nxt.label.startsWith('Rotasi') && st.kind === 'move' && st.move ? `<div class="mt-1 text-ink-200 text-sm">Tiba di ${st.move.to} (Lt. ${st.move.toFloor}).</div>` : '');
+    $('nextCard').innerHTML = label('BERIKUTNYA') + `<div class="font-bold">${nxt.label}${q}</div>` + (nxt.label.startsWith('Putaran') && st.kind === 'move' && st.move ? `<div class="mt-1 text-ink-200 text-sm">Tiba di ${st.move.to} (Lt. ${st.move.toFloor}).</div>` : '');
   }
 }
 
