@@ -5,7 +5,7 @@
 // Plus a watcher that decides WHEN to ring.
 // ============================================================================
 
-import { voiceTextFor, DEFAULT_VOICE_LINES } from './rotation-engine.js';
+import { voiceTextFor, voiceKeyFor, DEFAULT_VOICE_LINES } from './rotation-engine.js';
 
 /** Approximate length (seconds) of the built-in synthesised bells. */
 export const DEFAULT_BELL_SECONDS = { start: 6, move: 9, warn: 3.5 };
@@ -93,6 +93,7 @@ export class BellBox {
   play(kind) {
     const c = this.ensure();
     if (!c || c.state !== 'running') return false;
+    if (kind.startsWith('v_') && !this.custom[kind]) return false;   // recorded voice lines have no synth fallback
 
     if (this.custom[kind]) {               // uploaded file: plays in full
       this.stop();
@@ -139,14 +140,27 @@ export function createBellWatcher(bells, isMuted, opts = {}) {
   const { announcer = null, isVoiceMuted = () => true, getLines = () => ({}) } = opts;
   let lastIdx = null, prevRem = Infinity, voiceTimer = null;
 
-  function ring(kind, text) {
+  /** Voice: an uploaded recording (v_<key>_<n> then v_<key>) wins; otherwise text-to-speech. */
+  function sayVoice(vk, text) {
+    const cands = vk ? [vk.n != null ? `v_${vk.key}_${vk.n}` : null, `v_${vk.key}`].filter(Boolean) : [];
+    const rec = cands.find((k) => bells.custom[k]);
+    if (rec) { if (bells.play(rec)) return; }
+    if (text) announcer?.speak(text);
+  }
+  function voiceLength(vk) {
+    const cands = vk ? [vk.n != null ? `v_${vk.key}_${vk.n}` : null, `v_${vk.key}`].filter(Boolean) : [];
+    return cands.find((k) => bells.custom[k]) || null;
+  }
+
+  function ring(kind, text, vk = null) {
     clearTimeout(voiceTimer);
     announcer?.cancel();
+    bells.stop();
     const bellOn = !isMuted();
     const played = bellOn && bells.play(kind);
-    if (!text || !announcer || isVoiceMuted()) return;
+    if ((!text && !voiceLength(vk)) || isVoiceMuted()) return;
     const wait = played ? (bells.lengthOf(kind) + 0.4) * 1000 : 0;   // voice comes AFTER the bell
-    voiceTimer = setTimeout(() => { if (!isVoiceMuted()) announcer.speak(text); }, wait);
+    voiceTimer = setTimeout(() => { if (!isVoiceMuted()) sayVoice(vk, text); }, wait);
   }
 
   return function tick(live, phases, rem) {
@@ -157,14 +171,14 @@ export function createBellWatcher(bells, isMuted, opts = {}) {
       lastIdx = idx; prevRem = Infinity;
       if (idx >= 0) {
         const kind = idx >= phases.length ? 'move' : BELL_FOR[phases[idx].type];
-        ring(kind, voiceTextFor(phases, idx, getLines()));
+        ring(kind, voiceTextFor(phases, idx, getLines()), voiceKeyFor(phases, idx));
       } else { clearTimeout(voiceTimer); announcer?.cancel(); }
       return;
     }
     const phase = phases[idx];
     if (phase && (phase.type === 'SOAL' || phase.type === 'URAIAN') && phase.duration >= 60 &&
         !live.isFrozen && prevRem > 30000 && rem <= 30000 && rem > 0) {
-      ring('warn', ({ ...DEFAULT_VOICE_LINES, ...getLines() }).warn);
+      ring('warn', ({ ...DEFAULT_VOICE_LINES, ...getLines() }).warn, { key: 'warn', n: null });
     }
     prevRem = rem;
   };
