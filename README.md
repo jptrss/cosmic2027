@@ -41,15 +41,18 @@ Images sit in a sub-collection (not all in one document) because a Firestore doc
 * **AUTO-ADVANCE runs in the admin tab.** Keep one admin tab open (preferably its own visible window — browsers throttle hidden tabs). If it closes, rooms show `WAKTU HABIS` until someone presses NEXT.
 
 ## Rundown (28 phases ≈ 2 h 08 m 30 s with defaults)
-INTRO 15:00 → PINDAH POS AWAL 03:00 → 12 × (SOAL 04:00 → PINDAH 01:30) → TRANSISI RONDE 2 06:00 → RONDE 2 30:00 → PENUTUPAN 10:00.
-The PINDAH POS after R12 is skipped: TRANSISI RONDE 2 is that movement (everyone walks to their basecamp).
+Urutan ronde dipilih di Admin → **Pengaturan → Urutan Ronde** (terkunci selama acara berjalan; ubah sebelum Mulai atau setelah Reset):
+* **Isian Singkat dulu:** INTRO → PINDAH POS AWAL → 12 × (SOAL 04:00 → PINDAH 01:30) → KEMBALI KE BASECAMP 06:00 → RONDE URAIAN 30:00 → PENUTUPAN.
+* **Uraian dulu:** INTRO → RONDE URAIAN 30:00 (di basecamp) → PINDAH POS AWAL → 12 × (SOAL → PINDAH) → KEMBALI KE BASECAMP → PENUTUPAN.
+
+Pindah pos setelah Putaran 12 dilewati: "Kembali ke Basecamp" adalah perpindahan itu. Selama **Ronde Uraian**, IFP di basecamp hanya menampilkan **timer besar** (tanpa soal); ruangan lain menampilkan "Ronde Uraian sedang berlangsung di basecamp". Slot gambar uraian (e1–e3) tidak dipakai lagi; data lama di Firestore dibiarkan.
 
 ## Lantai, tangga & urutan soal
 * **J1 = Lantai 3** (dekat Tangga Utara), **J2 = Lantai 2** (dekat Tangga Selatan).
   Jalur: P1–P5 (Lt.2) → **naik via Tangga Utara** → J1 → P6–P10 (Lt.3) → **turun via Tangga Selatan** → J2 → P1.
   Konvensi yang sama dipakai di semua perpindahan (juga ke/dari Basecamp): naik = Tangga Utara, turun = Tangga Selatan
   (ubah di `STAIRS` pada `js/rotation-engine.js` bila perlu).
-* **Soal tetap per ruang:** P1 selalu Soal 1, P2 Soal 2 … P10 Soal 10, di setiap rotasi (J1/J2 = Sesi Jeda).
+* **Soal tetap per ruang:** P1 selalu Soal 1, P2 Soal 2 … P10 Soal 10, di setiap putaran (J1/J2 = Sesi Jeda).
   Di Bank Soal, slot "Soal N" = gambar yang tampil di ruang PN.
 
 ## Suara bel
@@ -60,6 +63,14 @@ Disimpan di Firestore `audio/{start|move|warn}` + `audio/{kind}/parts/{n}` (dipe
 match /audio/{k} { allow read, write: if true; }
 match /audio/{k}/parts/{p} { allow read, write: if true; }
 ```
+
+## Pengumuman suara
+Setelah setiap bel selesai, layar membacakan kalimat Bahasa Indonesia, mis. "Ronde Uraian dimulai.", "Putaran 1 dimulai.", "Putaran 1 selesai. Saatnya pindah pos." (istilah: **Putaran**). Juga untuk peringatan 30 detik dan penutupan.
+Semua kalimat bisa diubah di Admin → Pengaturan → **Pengumuman Suara** (`{n}` = nomor putaran; tombol ▶ Tes), plus kecepatan bicara dan pilihan voice. Bisa dimatikan: di Admin (lokal) atau untuk semua IFP (tab Kontrol → Suara).
+Catatan penting:
+* Suara memakai Web Speech API milik browser — tiap IFP/komputer admin perlu punya **voice Indonesia** (Windows: Settings → Speech → Add voices → Indonesian; Android: Google TTS → Indonesia). Tanpa itu suara terdengar beraksen asing; Matriks Ruangan menandai IFP tanpa voice Indonesia.
+* Setelah halaman di-reload, ketuk layar sekali agar browser mengizinkan suara/bel.
+* Pengaturan (urutan, kalimat, kecepatan) disimpan di `competition/config`; mute IFP di `competition/liveState.voiceMuted`.
 
 ## Tampilan soal di IFP
 Layar soal memakai header satu baris tipis (~6% tinggi layar: ruang, grup, "Soal ke-X dari 10", timer); gambar mengisi seluruh area di bawahnya.

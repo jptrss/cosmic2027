@@ -12,6 +12,8 @@
   <script src="js/tw-config.js"></script>
   <link rel="stylesheet" href="css/cosmic.css">
   <style>
+    input:checked + .order-opt { border-color: #FFB84D; background: rgba(255,184,77,.10); }
+    input:disabled + .order-opt { opacity: .55; cursor: not-allowed; }
     .tab-btn[aria-selected="true"] { background: #FFB84D; color: #0B1020; }
     .slot.drag, [data-bulk].drag { border-color: #3DDBC0 !important; background: rgba(61,219,192,.12) !important; }
     @keyframes shake { 20%,60% { transform: translateX(-8px); } 40%,80% { transform: translateX(8px); } }
@@ -65,7 +67,7 @@
             <div class="mt-3 h-2 rounded-full bg-white/10 overflow-hidden"><div id="bar" class="h-full origin-left bg-aqua" style="transform:scaleX(0)"></div></div>
             <div id="stNext" class="mt-3 text-sm text-ink-200"></div>
             <div id="strip" class="mt-4 flex gap-[2px] h-7"></div>
-            <div class="mt-1 flex justify-between text-[10px] text-ink-300 font-semibold"><span>INTRO</span><span>RONDE 1 · 12 ROTASI</span><span>RONDE 2</span><span>PENUTUP</span></div>
+            <div id="stripLegend" class="mt-1.5 text-[11px] text-ink-300 font-semibold"></div>
           </div>
 
           <div class="glass p-5 space-y-4">
@@ -109,6 +111,10 @@
               <input id="chkAdminSound" type="checkbox" class="sr-only" checked><span class="switch"></span></label>
             <label class="flex items-center justify-between cursor-pointer"><span class="font-semibold">Suara di semua layar IFP</span>
               <input id="chkIfpSound" type="checkbox" class="sr-only" checked><span class="switch"></span></label>
+            <label class="flex items-center justify-between cursor-pointer"><span class="font-semibold">Pengumuman suara di layar Admin ini</span>
+              <input id="chkAdminVoice" type="checkbox" class="sr-only" checked><span class="switch"></span></label>
+            <label class="flex items-center justify-between cursor-pointer"><span class="font-semibold">Pengumuman suara di semua layar IFP</span>
+              <input id="chkIfpVoice" type="checkbox" class="sr-only" checked><span class="switch"></span></label>
             <div class="flex flex-wrap gap-2 pt-1">
               <button class="btn btn-ghost !py-1.5 text-sm" data-bell="start">🔔 Tes bel Start</button>
               <button class="btn btn-ghost !py-1.5 text-sm" data-bell="move">🔔 Tes bel Pindah Pos</button>
@@ -131,7 +137,7 @@
       <section id="tab-soal" class="hidden">
         <div class="glass p-4 mb-5 text-sm text-ink-200">
           Seret &amp; lepas gambar ke slot, atau klik slot untuk memilih file. Gambar otomatis dikompres (maks. lebar 1280px, kualitas 0,8) dan disimpan sebagai Base64 di Firestore.
-          <b class="text-white">Soal N selalu tampil di ruang PN</b> (P1 = Soal 1 … P10 = Soal 10, di setiap rotasi). Seret banyak file ke area <b class="text-white">“Unggah massal”</b> untuk mengisi slot kosong berurutan (urut nama file).
+          <b class="text-white">Soal N selalu tampil di ruang PN</b> (P1 = Soal 1 … P10 = Soal 10, di setiap putaran). Ronde Uraian tidak memakai gambar — IFP hanya menampilkan timer. Seret banyak file ke area <b class="text-white">“Unggah massal”</b> untuk mengisi slot kosong berurutan (urut nama file).
         </div>
         <div id="uploader" class="space-y-5"></div>
         <input id="filePick" type="file" accept="image/*" class="hidden">
@@ -139,6 +145,22 @@
 
       <!-- ============================ CONFIG ============================ -->
       <section id="tab-config" class="hidden grid gap-5 lg:grid-cols-2">
+        <div class="glass p-5 lg:col-span-2">
+          <h3 class="text-lg font-extrabold">Urutan Ronde</h3>
+          <p class="text-sm text-ink-300 mt-1">Intro selalu di awal dan Penutupan selalu di akhir. Pilih ronde mana yang berlangsung lebih dulu. Selama <b class="text-white">Ronde Uraian</b>, layar IFP hanya menampilkan <b class="text-white">timer</b> (tanpa soal).</p>
+          <div class="mt-3 grid sm:grid-cols-2 gap-3">
+            <label class="block cursor-pointer"><input type="radio" name="order" value="isian-first" class="sr-only">
+              <div class="order-opt rounded-xl border border-white/15 p-4 h-full">
+                <div class="font-extrabold">Ronde Isian Singkat dulu → lalu Ronde Uraian</div>
+                <div class="mt-1 text-xs text-ink-300 leading-relaxed">Intro → Pindah Pos Awal → 12 Putaran → Kembali ke Basecamp → <b class="text-iris">Ronde Uraian</b> → Penutupan</div></div></label>
+            <label class="block cursor-pointer"><input type="radio" name="order" value="uraian-first" class="sr-only">
+              <div class="order-opt rounded-xl border border-white/15 p-4 h-full">
+                <div class="font-extrabold">Ronde Uraian dulu → lalu Ronde Isian Singkat</div>
+                <div class="mt-1 text-xs text-ink-300 leading-relaxed">Intro → <b class="text-iris">Ronde Uraian</b> → Pindah Pos Awal → 12 Putaran → Kembali ke Basecamp → Penutupan</div></div></label>
+          </div>
+          <div id="orderNote" class="mt-3 text-sm"></div>
+        </div>
+
         <div class="glass p-5">
           <h3 class="text-lg font-extrabold">Durasi Rundown</h3>
           <p class="text-sm text-ink-300 mt-1">Format <span class="mono">mm:ss</span> (atau detik). Durasi baru berlaku untuk fase yang dimulai setelah disimpan.</p>
@@ -157,9 +179,21 @@
             <p class="text-xs text-ink-300 mt-1">Satu aturan per baris. Tampil di layar P3–P8 saat Intro.</p>
           </div>
           <div class="flex gap-2">
-            <button id="btnSaveCfg" class="btn btn-star flex-1">💾 Simpan pengaturan</button>
+            <button id="btnSaveCfg" data-save class="btn btn-star flex-1">💾 Simpan pengaturan</button>
             <button id="btnDefaults" class="btn btn-ghost">Isi default</button>
           </div>
+        </div>
+
+        <div class="glass p-5 lg:col-span-2">
+          <h3 class="text-lg font-extrabold">Pengumuman Suara</h3>
+          <p class="text-sm text-ink-300 mt-1">Setelah bel selesai, layar membacakan kalimat di bawah (Bahasa Indonesia). Pakai <span class="mono text-white">{n}</span> untuk nomor putaran. Suaranya berasal dari perangkat masing-masing — IFP dan komputer admin perlu punya <b class="text-white">voice Indonesia</b>.</p>
+          <div class="mt-3 grid sm:grid-cols-2 gap-3">
+            <label class="block"><span class="text-xs font-bold text-ink-300">Suara di perangkat Admin ini</span><select id="voiceSel" class="field mt-1"></select></label>
+            <label class="block"><span class="text-xs font-bold text-ink-300">Kecepatan bicara: <span id="voiceRateVal" class="mono text-white"></span></span><input id="voiceRate" type="range" min="0.6" max="1.3" step="0.05" class="w-full mt-3 accent-[#FFB84D]"></label>
+          </div>
+          <div id="voiceStatus" class="mt-2 text-sm"></div>
+          <div id="voiceLines" class="mt-4 space-y-2"></div>
+          <div class="mt-4 flex gap-2"><button class="btn btn-star flex-1" data-save>💾 Simpan pengaturan</button><button id="btnVoiceDefaults" class="btn btn-ghost">Isi kalimat default</button></div>
         </div>
 
         <div class="glass p-5 lg:col-span-2">
