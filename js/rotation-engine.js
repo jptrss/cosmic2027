@@ -224,6 +224,22 @@ export function phaseHeadline(phase) {
 }
 
 /** Sentence announced after the bell that starts phase `idx` (idx >= phases.length = event finished). */
+/** Which announcement a phase uses: { key, n } (key = a voiceLines key; n = putaran number or null). */
+export function voiceKeyFor(phases, idx) {
+  if (idx >= phases.length) return { key: 'selesai', n: null };
+  const ph = phases[idx];
+  switch (ph.type) {
+    case 'INTRO': return { key: 'intro', n: null };
+    case 'PINDAH_AWAL': return { key: ph.prevType === 'URAIAN' ? 'pindahAwalSetelahUraian' : 'pindahAwal', n: null };
+    case 'SOAL': return { key: 'putaranMulai', n: ph.round };
+    case 'PINDAH': return { key: 'putaranSelesai', n: ph.round };
+    case 'TRANSISI': return { key: 'isianSelesai', n: null };
+    case 'URAIAN': return { key: 'uraianMulai', n: null };
+    case 'PENUTUPAN': return { key: ph.prevType === 'URAIAN' ? 'penutupanSetelahUraian' : 'penutupanSetelahIsian', n: null };
+    default: return null;
+  }
+}
+
 export function voiceTextFor(phases, idx, lines = DEFAULT_VOICE_LINES) {
   const L = { ...DEFAULT_VOICE_LINES, ...(lines || {}) };
   const fmt = (t, n) => String(t).replace(/\{n\}/g, String(n));
