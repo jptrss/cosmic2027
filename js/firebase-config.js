@@ -14,13 +14,16 @@ import {
 import { SUBJECT_IDS, setServerOffset, serverNow } from './rotation-engine.js';
 
 const firebaseConfig = {
-  apiKey: "AIzaSyD-nf8xOOAQad6v-PO5ENlIaP7RsFeyH6k",
-  authDomain: "cosmic2027-90c71.firebaseapp.com",
-  projectId: "cosmic2027-90c71",
-  storageBucket: "cosmic2027-90c71.firebasestorage.app",
-  messagingSenderId: "243178687133",
-  appId: "1:243178687133:web:e32e3ae7f9fc29eddfa274",
+  apiKey: "AIzaSyAYldU6wKnAhSm-Hdu1aVns6lbgKHXe7Bc",
+  authDomain: "gen-lang-client-0785381999.firebaseapp.com",
+  projectId: "gen-lang-client-0785381999",
+  storageBucket: "gen-lang-client-0785381999.firebasestorage.app",
+  messagingSenderId: "278789533856",
+  appId: "1:278789533856:web:c36dbaefd38184f67059c5"
 };
+// Nama database Firestore. Isi '(default)' bila memakai database bawaan, atau nama database
+// yang kamu buat di Firebase Console (mis. 'cosmic2027').
+export const DATABASE_ID = 'cosmic2027';
 
 export const CONFIGURED = !String(firebaseConfig.apiKey).startsWith('YOUR_');
 
@@ -31,10 +34,10 @@ let db;
 try {
   db = initializeFirestore(app, {
     localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
-  });
+  }, DATABASE_ID);
 } catch (e) {
   console.warn('[COSMIC] persistent cache unavailable, using default Firestore.', e);
-  db = getFirestore(app);
+  db = getFirestore(app, DATABASE_ID);
 }
 export { db, doc, collection, onSnapshot, setDoc, deleteDoc, runTransaction, getDocs };
 
